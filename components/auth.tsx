@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { ThemeButton } from './theme';
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
@@ -69,6 +70,7 @@ export function Auth({
         <div className="auth-brand">
           <Mark />
         </div>
+        <ThemeButton />
         <div className="auth-body">
           {token && !invite ? (
             inviteError ? (

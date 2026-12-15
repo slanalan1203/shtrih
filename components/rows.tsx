@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Faces } from './groups';
+import { audience } from '@/lib/groups';
 import { lessonPath } from '@/lib/lesson-mode';
 import { ModeChoices } from './entry-modes';
 import { ArrowUpRight, CalendarRange, ChevronRight, Clock3, History, Repeat, Video } from 'lucide-react';
@@ -37,11 +39,11 @@ export function LessonRow({
           </small>
         </span>
         <span className={'row-marker tone-' + person.color} />
-        <Avatar person={person} size={39} />
+        {l.students ? <Faces people={l.students} small /> : <Avatar person={person} size={39} />}
         <span className="row-body">
-          {teacher ? <PersonName name={person.name} /> : <b>{l.title}</b>}
+          {teacher ? <PersonName name={audience(l, person, true)} /> : <b>{l.title}</b>}
           <small>
-            {teacher ? l.title : person.name}
+            {teacher ? l.title : audience(l, person, false)}
             {l.seriesId && <Repeat size={13} />}
           </small>
         </span>

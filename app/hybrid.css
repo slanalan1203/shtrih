@@ -58,9 +58,9 @@
   gap: 14px;
   padding: 14px 16px;
   border-radius: 17px;
-  border: 1px solid #dfe5df;
+  border: 1px solid var(--field-line);
   text-align: left;
-  background: white;
+  background: var(--surface);
   line-height: 1.35;
   color: var(--ink);
   transition:
@@ -68,8 +68,8 @@
     border-color 0.15s;
 }
 .mode-choices button:not(:disabled):hover {
-  background: #f7f9f6;
-  border-color: #9faf9f;
+  background: var(--hover);
+  border-color: var(--accent);
 }
 .mode-symbol {
   width: 40px;
@@ -77,8 +77,8 @@
   border-radius: 13px;
   display: grid;
   place-items: center;
-  color: #1d392c;
-  background: #f1f3f0;
+  color: var(--accent-deep);
+  background: var(--hover);
 }
 .mode-choices strong,
 .mode-choices small {
@@ -92,7 +92,7 @@
 .mode-choices small,
 .mode-note {
   font-size: 13px;
-  color: #556259;
+  color: var(--secondary-ink);
   margin-top: 3px;
 }
 .mode-note {
@@ -103,14 +103,14 @@
   margin-top: 0;
 }
 .mode-choices button > svg {
-  color: #68766d;
+  color: var(--quiet);
 }
 .mode-choices button[aria-pressed='true'] {
-  border-color: #1e503b;
-  background: #f7faf6;
+  border-color: var(--accent);
+  background: var(--pale);
 }
 .mode-choices button[aria-pressed='true'] > svg {
-  color: #154e35;
+  color: var(--accent-deep);
 }
 .mode-choices button[aria-pressed='true'] .mode-symbol {
   background: #153f30;
@@ -160,11 +160,11 @@
   align-items: center;
   text-align: left;
   gap: 12px;
-  background: #fff;
-  border: 1px solid #dfe5df;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
   font-size: 15px;
   letter-spacing: -0.02em;
-  color: #174832;
+  color: var(--accent-deep);
   font-weight: 600;
   padding: 16px 21px;
   border-radius: var(--round);
@@ -183,7 +183,7 @@
 }
 .device-qr {
   border-radius: 20px;
-  border: 1px solid #d9e3da;
+  border: 1px solid var(--edge-color);
   background: #fff;
   overflow: hidden;
   flex-shrink: 0;
@@ -198,7 +198,7 @@
   gap: 18px;
   line-height: 1.45;
   font-size: 14px;
-  color: #516057;
+  color: var(--secondary-ink);
   justify-items: start;
 }
 .device-steps > div {
@@ -207,7 +207,7 @@
 }
 .device-steps > div > svg {
   flex-shrink: 0;
-  color: #145639;
+  color: var(--accent);
   margin-top: 1px;
 }
 .device-steps strong {
@@ -216,14 +216,14 @@
   font-weight: 640;
   font-size: 15px;
   margin-bottom: 3px;
-  color: #152019;
+  color: var(--ink);
 }
 .device-bottom {
   margin-top: 22px;
   padding-top: 14px;
   display: flex;
   justify-content: center;
-  border-top: 1px solid #e8eee8;
+  border-top: 1px solid var(--divider);
 }
 .device-bottom .btn {
   font-size: 13px;
@@ -252,13 +252,13 @@
   padding: 0 15px;
   height: 42px;
   font: 550 13px var(--body);
-  color: #44554a;
+  color: var(--label);
 }
 .classroom[data-paired='true'] .tablet-status {
-  color: #145639;
+  color: var(--accent);
 }
 .tablet-status:hover {
-  background: #f2f7f3;
+  background: var(--hover);
 }
 .classroom[data-device='board'] {
   --edge-control: var(--bottom);
@@ -289,7 +289,7 @@
   height: 42px;
   gap: 9px;
   font-size: 14px;
-  color: #193929;
+  color: var(--tool-ink);
   padding-inline: 17px;
 }
 .video-focus .video-stack .video-tile:not(.is-local) {

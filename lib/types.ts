@@ -4,7 +4,12 @@ export type TaskStatus = 'ASSIGNED' | 'SUBMITTED' | 'REVISION' | 'ACCEPTED';
 export type Person = { id: string; name: string; color: number; bio: string; timezone: string };
 export type Me = Person & { email: string; role: Role };
 export type Pair = { id: string; person: Person; notes?: string; createdAt: string };
+export type Face = Pick<Person, 'id' | 'name' | 'color'>;
+export type Classmate = Face & { pairId?: string };
+export type StudyGroup = { id: string; name: string; version: number; pairIds: string[] };
 export type Lesson = {
+  groupName?: string | null;
+  students?: Classmate[];
   id: string;
   pairId: string;
   title: string;
@@ -47,6 +52,7 @@ export type Notice = { id: string; text: string; createdAt: string; target: stri
 export type Workspace = {
   me: Me;
   pairs: Pair[];
+  groups: StudyGroup[];
   lessons: Lesson[];
   tasks: Task[];
   materials: Material[];
@@ -55,7 +61,7 @@ export type Workspace = {
 export type ChatMessage = { id: string; authorId: string; text: string; createdAt: string };
 export type RoomInfo = {
   lesson: Lesson;
-  peer: Person;
+  peer: Face;
   messages: ChatMessage[];
 };
 export type InviteInfo = { name: string; restricted: boolean };

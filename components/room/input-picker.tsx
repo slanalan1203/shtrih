@@ -158,7 +158,7 @@ export function InputPicker({
         <Preview track={state.camera} />
         {state.mine.screen && (
           <p className="input-tip">
-            Собеседник видит ваш экран.{state.mine.camera && ' Камера появится после завершения показа.'}
+            {state.mine.camera ? 'Камера и экран видны одновременно.' : 'Вы показываете экран.'}
           </p>
         )}
         {row('video')}

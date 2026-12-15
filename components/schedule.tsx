@@ -12,6 +12,8 @@ import {
   PenLine,
   Repeat,
 } from 'lucide-react';
+import { attends, classNameOf } from '@/lib/groups';
+import { LessonAudience, Names, audienceInput, type Audience } from './groups';
 import { lessonPath } from '@/lib/lesson-mode';
 import { ModeChoices } from './entry-modes';
 import { onAir, phase } from '@/lib/lesson-time';
@@ -73,16 +75,30 @@ function MonthButtons({ step, unit = 'месяц' }: { step: (n: number) => void
 export function LessonForm({
   id,
   pairId,
+  groupId,
   date,
   close,
 }: {
   id?: string;
   pairId?: string;
+  groupId?: string;
   date?: string;
   close: () => void;
 }) {
-  const { zone, lessons, pairs, notify, reload } = useSpace();
+  const { zone, lessons, pairs, groups, notify, reload } = useSpace();
   const existing = lessons.find((l) => l.id === id);
+  const [recipients, choose] = useState<Audience>(() => ({
+    mode: groupId ? 'group' : 'single',
+    one: existing?.pairId || pairId || (pairs.length === 1 ? pairs[0].id : ''),
+    chosen: groups.find((g) => g.id === groupId),
+    ids: pairId ? [pairId] : [],
+  }));
+  const invalid =
+    !existing &&
+    recipients.mode === 'group' &&
+    (recipients.chosen
+      ? !groups.some((g) => g.id === recipients.chosen?.id && g.version === recipients.chosen.version)
+      : recipients.ids.length < 2);
   const defaultDay = nowIn(zone).plus({ hours: 1 }).startOf('hour');
   const start = existing
     ? dt(existing.startsAt, zone)
@@ -105,7 +121,13 @@ export function LessonForm({
           };
           void action.run(async () => {
             if (id) await api('lessons/' + id, { ...body, action: 'move' }, 'PATCH');
-            else await api('lessons', { ...body, count: Number(f.count || 1), pairId: f.pairId });
+            else if (!invalid)
+              await api('lessons', {
+                ...body,
+                count: Number(f.count || 1),
+                ...audienceInput(recipients),
+              });
+            else return;
             await reload();
             close();
             notify(
@@ -115,23 +137,7 @@ export function LessonForm({
           });
         }}
       >
-        <Field label="Ученик">
-          <select
-            required
-            disabled={!!id}
-            name="pairId"
-            defaultValue={existing?.pairId || pairId || (pairs.length === 1 ? pairs[0].id : '')}
-          >
-            <option value="" disabled>
-              Выберите ученика
-            </option>
-            {pairs.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.person.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <LessonAudience existing={existing} value={recipients} update={choose} />
         <Field label="Тема занятия">
           <input
             name="title"
@@ -187,7 +193,7 @@ export function LessonForm({
           <Button variant="secondary" onClick={close}>
             Назад
           </Button>
-          <Button type="submit" busy={action.busy}>
+          <Button type="submit" disabled={invalid} busy={action.busy}>
             {existing ? 'Сохранить' : repeat ? 'Создать серию' : 'Создать занятие'}
           </Button>
         </div>
@@ -220,10 +226,17 @@ function LessonDetail({ lesson: l, close }: { lesson: Lesson; close: () => void 
                   : lessonNames.PLANNED}
         </span>
         <h2>{l.title}</h2>
-        <div className="flex items-center gap-3">
-          <Avatar person={student} />
-          <PersonName name={student.name} />
-        </div>
+        {l.students ? (
+          <>
+            <Names students={l.students} title={classNameOf(l)} />
+            {!teacher && <p>Преподаватель · {student.name}</p>}
+          </>
+        ) : (
+          <div className="flex items-center gap-3">
+            <Avatar person={student} />
+            <PersonName name={student.name} />
+          </div>
+        )}
         <p>
           <CalendarDays />
           {capitalize(date.toFormat('cccc, d MMMM yyyy'))}
@@ -248,7 +261,8 @@ function LessonDetail({ lesson: l, close }: { lesson: Lesson; close: () => void 
       {confirm ? (
         <>
           <p className="muted text-sm my-4">
-            Ученик получит уведомление. Остальные занятия останутся в расписании.
+            {l.students ? 'Все участники группы получат уведомление.' : 'Ученик получит уведомление.'}{' '}
+            Остальные занятия останутся в расписании.
           </p>
           <div className="actions">
             <Button variant="secondary" onClick={() => setConfirm(false)}>
@@ -312,7 +326,7 @@ export function Schedule({ id }: { id: string }) {
   const day = exists ? dt(exists.startsAt, zone) : dateFromPath?.isValid ? dateFromPath : today;
   const [week, weekly] = useState(false);
   const [filter, setFilter] = useState('');
-  const slots = lessons.filter((l) => !filter || l.pairId === filter);
+  const slots = lessons.filter((l) => !filter || attends(l, filter));
   const onDay = dayOfLessons(slots, day, zone);
   const days = week
     ? Array.from({ length: 7 }, (_, i) => day.startOf('week').plus({ days: i }))
@@ -409,7 +423,8 @@ export function Schedule({ id }: { id: string }) {
                         l.status === 'CANCELLED' && 'cancelled',
                       )}
                     >
-                      {dt(l.startsAt, zone).toFormat('HH:mm')} {teacher ? p.name.split(' ')[0] : l.title}
+                      {dt(l.startsAt, zone).toFormat('HH:mm')}{' '}
+                      {teacher ? classNameOf(l) || p.name.split(' ')[0] : l.title}
                     </span>
                   );
                 })}

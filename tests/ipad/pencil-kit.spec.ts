@@ -13,6 +13,7 @@ type State = {
   view: number[];
   holes: number[][];
   color: string;
+  previewColor?: string;
   width: number;
   pressure: boolean;
 };
@@ -41,14 +42,15 @@ async function post(p: Page, body: object) {
   }, body);
 }
 
-async function setup(p: Page, peer: Page, baseURL: string) {
+async function setup(p: Page, peer: Page, baseURL: string, themedInk = false) {
   const errors: string[] = [];
   for (const client of [p, peer]) client.on('pageerror', (err) => errors.push(err.message));
   // Simulate the WKScriptMessageHandler installed only by the iPad app.
-  await p.addInitScript(() => {
+  await p.addInitScript((themedInk) => {
     Object.defineProperties(window, {
       __shtrihPencil: { value: true },
       __shtrihPencilKit: { value: 1 },
+      __shtrihThemedInk: { value: themedInk },
       webkit: {
         configurable: true,
         value: {
@@ -62,7 +64,7 @@ async function setup(p: Page, peer: Page, baseURL: string) {
         },
       },
     });
-  });
+  }, themedInk);
   const { id } = await setupPair(p, peer, baseURL);
   await Promise.all([p, peer].map((a) => a.goto('/room/' + id + '/board')));
   for (const a of [p, peer]) await expect(a.locator('.classroom')).toHaveAttribute('data-sync', 'saved');
@@ -71,6 +73,66 @@ async function setup(p: Page, peer: Page, baseURL: string) {
   expect(await peer.evaluate(() => !!(window as Simulator).__shtrihInkReceive)).toBe(false);
   return errors;
 }
+
+test('PencilKit · в тёмной теме меняется только локальный цвет, у ученика остаётся исходный', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const peer = await browser.newPage({ baseURL });
+  try {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await peer.emulateMedia({ colorScheme: 'light' });
+    const errors = await setup(page, peer, baseURL!, true);
+    await expect.poll(async () => (await state(page))?.previewColor).toBe('#eff4f1');
+    const sheet = randomUUID();
+    await post(page, { kind: 'begin', sheet });
+    await post(page, { kind: 'commit', sheet, line: stroke(1) });
+    await post(page, { kind: 'retire', sheet });
+    await expect(page.locator(shapes + ' [data-ink]')).toHaveCSS('fill', 'rgb(239, 244, 241)');
+    await expect(peer.locator(shapes + ' [data-ink]')).toHaveCSS('fill', 'rgb(33, 41, 67)');
+    await page.getByLabel('Цвет и толщина').tap();
+    await page.getByLabel('Цвет #4659ed').tap();
+    await page.getByLabel('Цвет и толщина').tap();
+    await expect.poll(async () => (await state(page))?.previewColor).toBe('#8da7ff');
+    expect((await state(page))?.color).toBe('#4659ed');
+    await page.getByRole('button', { name: 'Только доска', exact: true }).tap();
+    const settings = page.getByRole('dialog');
+    const paper = settings.getByRole('checkbox', { name: 'Белый фон доски' });
+    await paper.tap();
+    await expect.poll(async () => (await state(page))?.previewColor).toBe('#4659ed');
+    await paper.tap();
+    await expect.poll(async () => (await state(page))?.previewColor).toBe('#8da7ff');
+    await settings.getByRole('button', { name: 'Светлая', exact: true }).tap();
+    await expect.poll(async () => (await state(page))?.previewColor).toBe('#4659ed');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await state(page))?.enabled).toBe(true);
+    await expect(page.locator(shapes + ' [data-ink]')).toHaveCSS('fill', 'rgb(33, 41, 67)');
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+  }
+});
+
+test('PencilKit · приложение предыдущей версии сохраняет белую бумагу и видимое перо', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const peer = await browser.newPage({ baseURL });
+  try {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await setup(page, peer, baseURL!);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('.board-surface')).toHaveCSS('background-color', 'rgb(252, 253, 251)');
+    expect((await state(page))?.previewColor).toBeUndefined();
+    await page.getByLabel('Настройки Apple Pencil').tap();
+    await page.getByRole('switch', { name: 'Писать через PencilKit' }).tap();
+    await expect(page.locator('.board-wrap.legacy-ink')).toHaveCount(0);
+  } finally {
+    await peer.close();
+  }
+});
 
 test('PencilKit · штрихи попадают ровно один раз в общий урок, показаны после передачи и переживают отмену и повтор', async ({
   page,

@@ -31,19 +31,19 @@ const Pointer = memo(function Pointer({
     let frame = 0;
     function paint() {
       if (!node.current) return;
-      const p = motion.sample(performance.now());
+      const p = motion.paint(performance.now());
       const x = p.x * view.scale + view.x;
       const y = p.y * view.scale + view.y;
       node.current.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
-      if (motion.moving) frame = requestAnimationFrame(paint);
+      if (motion.animating) frame = requestAnimationFrame(paint);
     }
-    if (viewport.current !== view || !motion.moving) paint();
+    if (viewport.current !== view || !motion.animating) paint();
     else frame = requestAnimationFrame(paint);
     viewport.current = view;
     return () => cancelAnimationFrame(frame);
   }, [motion, point, view]);
   return (
-    <div ref={node} className="peer-cursor" data-testid="peer-cursor">
+    <div ref={node} className="peer-cursor" data-tone={point.tone} data-testid="peer-cursor">
       <MousePointer2 size={22} fill="currentColor" />
       <span>{name}</span>
     </div>
@@ -61,6 +61,6 @@ export const PeerCursors = memo(function PeerCursors({
 }) {
   const points = useSyncExternalStore(positions.subscribe, positions.read, positions.read);
   return Object.entries(points).map(([source, point]) => (
-    <Pointer key={source} point={point} view={view} name={peer.split(' ')[0]} />
+    <Pointer key={source} point={point} view={view} name={point.label || peer.split(' ')[0]} />
   ));
 });

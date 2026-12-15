@@ -40,5 +40,7 @@ test('Локальный TURN соединяет разных участнико
   assert.equal(paired(teacher, { ...student, lesson: 'other' }, 109), false);
   assert.equal(paired(teacher, { ...student, user: 'anna' }, 109), false);
   assert.equal(paired(undefined, student, 109), false);
+  assert.equal(paired({ ...teacher, link: 'direct' }, { ...student, link: 'class' }, 109), false);
+  assert.equal(paired({ ...teacher, link: 'class' }, { ...student, link: 'class' }, 109), true);
   assert.equal(paired(teacher, undefined, 109), false);
 });

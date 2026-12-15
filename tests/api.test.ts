@@ -621,3 +621,373 @@ test('Временная недоступность БД допускает по
     assert.equal(retryBoardWrite(new Problem(status, 'invalid')), false);
   assert.equal(retryBoardWrite(new Error('invalid')), false);
 });
+
+async function makeClass(size = 3) {
+  const t = client();
+  const teacher = (await t('register', account())).data;
+  const pupils = [];
+  for (let i = 0; i < size; i++) {
+    const s = client();
+    const invite = (await t('invites', {})).data.token;
+    const signup = await s('register', { ...account('STUDENT'), name: 'Ученик ' + (i + 1), invite });
+    assert.equal(signup.code, 200);
+    const me = (await s('session')).data.me;
+    const pair = (await s('workspace')).data.pairs[0];
+    pupils.push({ s, pairId: pair.id as string, id: me.id as string, email: me.email as string });
+  }
+  return { t, teacher, pupils, pairIds: pupils.map((p) => p.pairId) };
+}
+const groupPlan = { title: 'Графики', startsAt: '2035-09-10T12:00', duration: 60 };
+test('Группы · личные списки, неизменный состав серии и изоляция чужих уроков', async () => {
+  const { t, pupils, pairIds } = await makeClass();
+  const [a, b, c] = pupils;
+  const unrelated = await createPair();
+  const def = { name: 'ОГЭ по средам', pairIds: pairIds.slice(0, 2) };
+  assert.equal((await a.s('groups', def)).code, 403);
+  for (const invalid of [[a.pairId], [a.pairId, a.pairId], [...pairIds, randomUUID(), randomUUID()]]) {
+    assert.equal((await t('groups', { ...def, pairIds: invalid })).code, 400);
+    assert.equal((await t('lessons', { ...groupPlan, pairIds: invalid })).code, 400);
+  }
+  assert.equal((await t('groups', { ...def, pairIds: [a.pairId, unrelated.pairId] })).code, 404);
+  const created = await t('groups', def);
+  assert.equal(created.code, 200);
+  const group = created.data;
+  assert.deepEqual(group.pairIds, def.pairIds);
+  assert.equal((await t('groups', { ...def, name: '  огэ по средам ' })).code, 409);
+  assert.equal(
+    (await unrelated.t('groups/' + group.id, { version: group.version }, 'DELETE')).code,
+    404,
+  );
+  const input = { ...groupPlan, group: { id: group.id, version: group.version }, count: 2 };
+  assert.equal((await unrelated.t('lessons', input)).code, 404);
+  assert.equal((await t('lessons', { ...input, pairId: a.pairId })).code, 400);
+  const planned = await t('lessons', input);
+  assert.equal(planned.code, 200);
+  const [first, second] = planned.data;
+  assert.equal(first.seriesId, second.seriesId);
+  assert.ok(first.seriesId);
+  const edited = { ...def, name: 'Новая группа', version: group.version, pairIds: [a.pairId, c.pairId] };
+  assert.equal((await t('groups/' + group.id, edited, 'PATCH')).code, 200);
+  assert.equal((await t('groups/' + group.id, edited, 'PATCH')).code, 409);
+  assert.equal((await t('lessons', { ...input, startsAt: '2035-11-02T10:00' })).code, 409);
+  const w = (await t('workspace')).data;
+  assert.equal(w.groups.length, 1);
+  assert.equal(w.lessons.length, 2);
+  assert.deepEqual(
+    w.lessons[0].students.map((p: { pairId: string }) => p.pairId),
+    def.pairIds,
+  );
+  assert.equal(w.lessons[0].groupName, def.name);
+  assert.equal((await t('groups/' + group.id, { version: w.groups[0].version }, 'DELETE')).code, 200);
+  assert.equal((await t('workspace')).data.groups.length, 0);
+  for (const p of [a, b]) {
+    const student = (await p.s('workspace')).data;
+    assert.deepEqual(student.groups, []);
+    assert.equal(student.lessons.length, 2);
+    assert.equal(student.lessons[0].pairId, p.pairId);
+    assert.deepEqual(
+      student.notices
+        .filter((n: { target: string }) => n.target.startsWith('/schedule/'))
+        .map((n: { target: string }) => n.target),
+      ['/schedule/' + first.id],
+    );
+    const room = (await p.s('rooms/' + first.id)).data;
+    assert.equal(room.lesson.groupName, def.name);
+    assert.equal(room.lesson.students.length, 2);
+    for (const seat of room.lesson.students)
+      assert.deepEqual(Object.keys(seat).sort(), ['color', 'id', 'name']);
+    const other = p === a ? b : a;
+    for (const secret of [other.email, other.pairId]) {
+      assert.ok(!JSON.stringify(room).includes(secret));
+      assert.ok(!JSON.stringify(student).includes(secret));
+    }
+  }
+  assert.equal((await c.s('rooms/' + first.id)).code, 404);
+  assert.equal((await c.s('workspace')).data.lessons.length, 0);
+  assert.equal((await enter((await c.s('session')).cookie, first.id)).snapshot.ok, false);
+  assert.equal(
+    (
+      await t(
+        'lessons/' + first.id,
+        { action: 'move', ...groupPlan, startsAt: '2035-09-11T13:00' },
+        'PATCH',
+      )
+    ).code,
+    200,
+  );
+  assert.equal((await t('lessons/' + second.id, { action: 'cancel' }, 'PATCH')).code, 200);
+  for (const p of [a, b]) {
+    const ws = (await p.s('workspace')).data;
+    assert.equal(
+      ws.notices.filter((n: { target: string }) => n.target.startsWith('/schedule/')).length,
+      3,
+    );
+    assert.equal(ws.lessons[0].startsAt, '2035-09-11T10:00:00.000Z');
+    assert.equal((await p.s('rooms/' + second.id)).code, 404);
+  }
+});
+test('Группы · занятость последнего участника у другого преподавателя, гонка и перенос', async () => {
+  const { t, pupils, pairIds } = await makeClass(2);
+  const other = client();
+  await other('register', account());
+  const invite = await other('invites', {});
+  assert.equal((await pupils[1].s('invites/accept', { token: invite.data.token })).code, 200);
+  const pairId = (await other('workspace')).data.pairs[0].id;
+  const results = await Promise.all([
+    t('lessons', { ...groupPlan, pairIds }),
+    other('lessons', { ...groupPlan, pairId }),
+  ]);
+  assert.deepEqual(results.map((r) => r.code).sort(), [200, 409]);
+  const start = '2035-09-10T14:00';
+  const extra = await t('lessons', { ...groupPlan, startsAt: start, pairIds });
+  assert.equal(extra.code, 200);
+  assert.equal((await other('lessons', { ...groupPlan, startsAt: start, pairId })).code, 409);
+  assert.equal(
+    (await other('lessons', { ...groupPlan, startsAt: '2035-09-10T17:00', pairId })).code,
+    200,
+  );
+  assert.equal(
+    (
+      await t(
+        'lessons/' + extra.data[0].id,
+        { ...groupPlan, startsAt: '2035-09-10T17:15', action: 'move' },
+        'PATCH',
+      )
+    ).code,
+    409,
+  );
+});
+test('Группы · общая доска, чат и картинки, раздельные ответы на общее задание', async (ctx) => {
+  const { t, pupils, pairIds } = await makeClass(4);
+  const [a, b, c, d] = pupils;
+  const outsiders = await createPair();
+  const result = await t('lessons', { ...groupPlan, pairIds });
+  assert.equal(result.code, 200);
+  const lessonId = result.data[0].id;
+  const sessions = await Promise.all(
+    [t, ...pupils.map((p) => p.s)].map(async (client) =>
+      enter((await client('session')).cookie, lessonId),
+    ),
+  );
+  ctx.after(() => sessions.forEach((x) => x.socket.close()));
+  assert.ok(sessions.every((x) => x.snapshot.ok));
+  const rect = (): Command => ({
+    id: randomUUID(),
+    key: randomUUID(),
+    prev: null,
+    next: { type: 'rect', x: 10, y: 15, w: 100, h: 55, color: '#212943', width: 2 },
+  });
+  const outcomes = await Promise.all(
+    sessions.map((x) => x.socket.timeout(4000).emitWithAck('board', rect())),
+  );
+  assert.ok(outcomes.every((x) => x.ok));
+  assert.ok(
+    (
+      await sessions[4].socket
+        .timeout(4000)
+        .emitWithAck('chat', { id: randomUUID(), text: 'Вопрос группы' })
+    ).ok,
+  );
+  for (const p of pupils) {
+    const info = await p.s('rooms/' + lessonId);
+    assert.equal(info.data.messages[0].authorId, d.id);
+  }
+  const pad = await enter((await b.s('session')).cookie, {
+    id: lessonId,
+    mode: 'board',
+    tab: randomUUID(),
+  });
+  ctx.after(() => pad.socket.close());
+  assert.equal(pad.doc.getMap('shapes').size, 5);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const put = async (who: ReturnType<typeof client>) =>
+    fetch(origin + '/api/files?name=plan.png&lesson=' + lessonId, {
+      method: 'POST',
+      headers: {
+        cookie: (await who('session')).cookie,
+        origin,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: png,
+    });
+  assert.equal((await put(outsiders.s)).status, 404);
+  const image = await put(d.s);
+  assert.equal(image.status, 200);
+  const imageId = (await image.json()).id;
+  assert.equal((await download(c.s, imageId)).status, 200);
+  assert.equal((await download(outsiders.s, imageId)).status, 404);
+  assert.equal((await t('lessons/' + lessonId, { action: 'finish' }, 'PATCH')).code, 200);
+  for (const p of pupils) assert.equal((await p.s('workspace')).data.lessons[0].status, 'DONE');
+  assert.equal((await sessions[2].socket.timeout(4000).emitWithAck('board', rect())).ok, false);
+  const task = { lessonId, title: 'Производная', dueAt: '2040-01-15T21:00', text: 'Решите задачи' };
+  const file = await uploadText(t, 'лист.txt', 'Задание');
+  const bulk = { ...task, allStudents: true, files: [file.data.id] };
+  assert.equal((await outsiders.t('tasks', bulk)).code, 404);
+  assert.equal((await b.s('tasks', bulk)).code, 403);
+  assert.equal((await t('tasks', bulk)).code, 200);
+  const ids = new Set();
+  for (const p of pupils) {
+    const items = (await p.s('workspace')).data.tasks;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].entries[0].files[0].id, file.data.id);
+    assert.equal(await (await download(p.s, file.data.id)).text(), 'Задание');
+    ids.add(items[0].id);
+  }
+  assert.equal(ids.size, 4);
+  assert.equal((await download(outsiders.s, file.data.id)).status, 404);
+  assert.equal((await t('materials', { assetId: file.data.id, title: 'Повтор' })).code, 403);
+  const item = (await b.s('workspace')).data.tasks[0];
+  const answer = await uploadText(b.s, 'ответ.txt', 'Решение');
+  const entry = {
+    status: 'SUBMITTED',
+    text: 'Личный ответ',
+    files: [answer.data.id],
+    lastEntryId: item.entries[0].id,
+  };
+  assert.equal((await b.s('tasks/' + item.id + '/entries', entry)).code, 200);
+  assert.equal((await download(a.s, answer.data.id)).status, 404);
+  assert.equal((await a.s('workspace')).data.tasks[0].status, 'ASSIGNED');
+  assert.equal((await t('tasks', { ...task, pairId: d.pairId })).code, 200);
+  assert.equal((await d.s('workspace')).data.tasks.length, 2);
+});
+
+test('Группы · адресные звонки, согласие, разделение звука и безопасный выход из разговора', async (ctx) => {
+  const { t, pupils, pairIds } = await makeClass(4);
+  const lessonId = (await t('lessons', { ...groupPlan, pairIds })).data[0].id;
+  const signed = await Promise.all([t, ...pupils.map((p) => p.s)].map((c) => c('session')));
+  const sockets = await Promise.all(
+    signed.map(async (data) => (await enter(data.cookie, lessonId)).socket),
+  );
+  const pad = (await enter(signed[0].cookie, { id: lessonId, mode: 'board', tab: randomUUID() })).socket;
+  ctx.after(() => [...sockets, pad].forEach((s) => s.close()));
+  const [teacher, pupil, other] = sockets;
+  const groups = sockets.map(() => new Map<string, string>());
+  const sides: (import('../lib/wire').SideState | undefined)[] = [];
+  const relays = sockets.map(() => [] as string[]);
+  let tabletMedia = 0;
+  sockets.forEach((s, i) => {
+    s.on('call', (id, _config, peer) => groups[i].set(id, peer.id));
+    s.on('left', (id) => groups[i].delete(id));
+    s.on('side', (data) => {
+      sides[i] = data;
+    });
+    s.on('signal', (data) => relays[i].push(data.call));
+    s.emit('ready');
+  });
+  pad.on('call', () => tabletMedia++);
+  pad.on('side', () => tabletMedia++);
+  const barrier = async (s: LinkSocket) => {
+    const command: import('../lib/wire').SideCommand = { action: 'end', id: randomUUID() };
+    assert.equal((await s.timeout(3500).emitWithAck('talk', command)).ok, false);
+  };
+  const sync = async () => {
+    await Promise.all(sockets.filter((s) => s.connected).map(barrier));
+  };
+  const talk = async (s: LinkSocket, action: import('../lib/wire').SideCommand) =>
+    (await s.timeout(3500).emitWithAck('talk', action)).ok;
+  const send = (s: LinkSocket, call: string) =>
+    s.emit('signal', { call, media: { mic: true, camera: true, screen: true } });
+  await sync();
+  assert.deepEqual(
+    groups.map((g) => g.size),
+    [4, 4, 4, 4, 4],
+  );
+  assert.equal(new Set(groups.flatMap((g) => [...g.keys()])).size, 10);
+  for (const [i, g] of groups.entries())
+    for (const [id, peer] of g) {
+      const j = signed.findIndex((a) => a.data.me.id === peer);
+      assert.notEqual(i, j);
+      assert.equal(groups[j].get(id), signed[i].data.me.id);
+    }
+  const invite = { action: 'invite' as const, userId: pupils[0].id };
+  const original = [...groups[0]].find(([, who]) => who === pupils[0].id)![0];
+  const survive = [...groups[2]].find(([, who]) => who === pupils[2].id)![0];
+  send(teacher, original);
+  await barrier(teacher);
+  await sync();
+  assert.deepEqual(relays, [[], [original], [], [], []]);
+  assert.equal(await talk(other, invite), false);
+  assert.equal(await talk(pad, invite), false);
+  assert.equal(await talk(teacher, invite), true);
+  await sync();
+  assert.equal(sides[0]?.phase, 'inviting');
+  assert.equal(sides[1]?.phase, 'invited');
+  assert.equal(sides[2], undefined);
+  const refused = sides[1]!.id;
+  assert.equal(await talk(other, { action: 'accept', id: refused }), false);
+  assert.equal(await talk(pupil, { action: 'end', id: refused }), true);
+  await sync();
+  assert.ok(groups[0].has(original));
+  assert.equal(await talk(teacher, invite), true);
+  await sync();
+  const id = sides[1]!.id;
+  assert.notEqual(id, refused);
+  assert.equal(await talk(teacher, { action: 'accept', id }), false);
+  assert.equal(await talk(pupil, { action: 'accept', id }), true);
+  await sync();
+  assert.deepEqual(
+    groups.map((g) => g.size),
+    [0, 0, 2, 2, 2],
+  );
+  assert.equal(await talk(teacher, { action: 'isolated', id }), true);
+  teacher.emit('ready');
+  await sync();
+  assert.equal(groups[0].size, 0);
+  assert.equal(await talk(pupil, { action: 'isolated', id }), true);
+  await sync();
+  assert.deepEqual(
+    groups.map((g) => g.size),
+    [1, 1, 2, 2, 2],
+  );
+  const dedicated = [...groups[0].keys()][0];
+  assert.notEqual(dedicated, original);
+  assert.ok(groups[1].has(dedicated));
+  send(teacher, original);
+  send(teacher, dedicated);
+  send(other, dedicated);
+  send(pad, dedicated);
+  await sync();
+  await sync();
+  assert.deepEqual(relays, [[], [original, dedicated], [], [], []]);
+  assert.equal(await talk(other, { action: 'end', id }), false);
+  assert.equal(await talk(teacher, { action: 'end', id }), true);
+  await sync();
+  teacher.emit('ready');
+  await sync();
+  assert.equal(groups[0].size, 0);
+  assert.equal(await talk(teacher, { action: 'resume', id }), true);
+  assert.equal(await talk(pupil, { action: 'resume', id }), true);
+  await sync();
+  assert.deepEqual(
+    groups.map((g) => g.size),
+    [4, 4, 4, 4, 4],
+  );
+  assert.ok(groups[2].has(survive));
+  assert.equal(groups[1].has(dedicated), false);
+  assert.equal(tabletMedia, 0);
+  assert.equal(await talk(teacher, invite), true);
+  await sync();
+  const last = sides[1]!.id;
+  assert.equal(await talk(pupil, { action: 'accept', id: last }), true);
+  await sync();
+  const returned = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error('Приватный разговор остался после отключения ученика')),
+      3000,
+    );
+    teacher.once('side', (event) => {
+      clearTimeout(timer);
+      assert.equal(event.phase, 'returning');
+      resolve();
+    });
+  });
+  pupil.close();
+  await returned;
+  assert.equal(await talk(teacher, { action: 'resume', id: last }), true);
+  await sync();
+  assert.equal(groups[0].size, 3);
+  assert.equal(tabletMedia, 0);
+});

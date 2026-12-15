@@ -81,6 +81,7 @@ final class InkSurface: NSObject, PKCanvasViewDelegate {
         super.init()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
+        // The web board supplies an explicit display color for either theme.
         canvas.overrideUserInterfaceStyle = .light
         canvas.isHidden = true
         canvas.isScrollEnabled = false
@@ -176,7 +177,7 @@ final class InkSurface: NSObject, PKCanvasViewDelegate {
         let previous = brush?.placement
         let moved = previous?.frame != placement.frame || previous?.origin != placement.origin ||
             previous?.zoom != placement.zoom || previous?.sx != placement.sx || previous?.sy != placement.sy
-        if used && (moved || !layout.enabled) {
+        if used && (moved || !layout.enabled || brush?.previewColor != next.previewColor) {
             collect()
             scheduleRetirement(immediate: true)
         }
@@ -192,8 +193,9 @@ final class InkSurface: NSObject, PKCanvasViewDelegate {
             canvas.contentSize = placement.frame.size
             canvas.contentOffset = .zero
         }
-        if brush?.color != next.color || brush?.pressure != next.pressure || brush?.nativeWidth != next.nativeWidth {
-            let color = inkColor(next.color)
+        if brush?.previewColor != next.previewColor || brush?.pressure != next.pressure ||
+            brush?.nativeWidth != next.nativeWidth {
+            let color = inkColor(next.previewColor)
             canvas.tool = PKInkingTool(next.ink, color: color, width: next.nativeWidth)
             tip.layer.borderColor = color.cgColor
             tip.backgroundColor = color.withAlphaComponent(0.18)

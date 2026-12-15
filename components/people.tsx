@@ -1,5 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
+import { ThemePicker } from './theme';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -21,6 +22,8 @@ import {
   UserRoundPlus,
   UsersRound,
 } from 'lucide-react';
+import { Groups } from './groups';
+import { attends, classNameOf } from '@/lib/groups';
 import { api } from '@/lib/http';
 import { active, type Pair, type Workspace } from '@/lib/types';
 import { clockTime, dt, humanDay, nowIn } from '@/lib/time';
@@ -176,6 +179,7 @@ export function Profile({ close }: Props) {
             </button>
           ))}
         </div>
+        <ThemePicker />
         <Field label="Имя и фамилия">
           <input
             name="name"
@@ -270,7 +274,9 @@ function searchData(data: Workspace, teacher: boolean) {
       : []),
     ...data.lessons.map((l) => ({
       title: l.title,
-      sub: 'Урок · ' + dt(l.startsAt, data.me.timezone).toFormat('d MMM yyyy'),
+      sub:
+        (l.students ? classNameOf(l) + ' · ' : 'Урок · ') +
+        dt(l.startsAt, data.me.timezone).toFormat('d MMM yyyy'),
       url: (l.status === 'DONE' ? '/room/' : '/schedule/') + l.id,
     })),
     ...data.tasks.map((t) => ({ title: t.title, sub: 'Домашнее задание', url: '/homework/' + t.id })),
@@ -348,68 +354,82 @@ export function Students({ id }: { id: string }) {
   const list = roster(pairs, lessons, nowIn(zone).toMillis());
   const filtered = list.filter(({ p }) => p.person.name.toLowerCase().includes(q.trim().toLowerCase()));
   return (
-    <section className="panel students-list">
-      <div className="panel-top">
-        <h2>{studentsCount(pairs.length)}</h2>
-        <div className="search-field">
-          <Search size={18} />
-          <input
-            type="search"
-            aria-label="Найти ученика"
-            placeholder="Найти ученика"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+    <div className="stack">
+      <Groups />
+      <section className="panel students-list">
+        <div className="panel-top">
+          <h2>{studentsCount(pairs.length)}</h2>
+          {pairs.length >= 2 && (
+            <Button
+              size="sm"
+              variant="soft"
+              className="make-group"
+              onClick={() => modal({ type: 'group' })}
+            >
+              <UsersRound />
+              Создать группу
+            </Button>
+          )}
+          <div className="search-field">
+            <Search size={18} />
+            <input
+              type="search"
+              aria-label="Найти ученика"
+              placeholder="Найти ученика"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
         </div>
-      </div>
-      <div className="student-table-head">
-        <span>Ученик</span>
-        <span>Ближайшее занятие</span>
-        <span>Принято работ</span>
-        <span />
-      </div>
-      {filtered.map(({ p, next, completed }) => {
-        const all = tasks.filter((t) => t.pairId === p.id);
-        const accepted = all.filter((t) => t.status === 'ACCEPTED').length;
-        return (
-          <button className="student-table-row" key={p.id} onClick={() => go('/students/' + p.id)}>
-            <span className="flex items-center gap-3 min-w-0">
-              <Avatar person={p.person} size={44} />
-              <span className="row-body">
-                <PersonName name={p.person.name} marked={!!next && p.id === list[0].p.id} />
-                <small>{lessonsCount(completed)}</small>
+        <div className="student-table-head">
+          <span>Ученик</span>
+          <span>Ближайшее занятие</span>
+          <span>Принято работ</span>
+          <span />
+        </div>
+        {filtered.map(({ p, next, completed }) => {
+          const all = tasks.filter((t) => t.pairId === p.id);
+          const accepted = all.filter((t) => t.status === 'ACCEPTED').length;
+          return (
+            <button className="student-table-row" key={p.id} onClick={() => go('/students/' + p.id)}>
+              <span className="flex items-center gap-3 min-w-0">
+                <Avatar person={p.person} size={44} />
+                <span className="row-body">
+                  <PersonName name={p.person.name} marked={!!next && p.id === list[0].p.id} />
+                  <small>{lessonsCount(completed)}</small>
+                </span>
               </span>
-            </span>
-            <span className="row-body student-next">
-              {next ? (
-                <>
-                  <b>
-                    {humanDay(next.startsAt, zone)}, {clockTime(next.startsAt, zone)}
-                  </b>
-                  <small>{next.title}</small>
-                </>
-              ) : (
-                <small>Нет занятий</small>
-              )}
-            </span>
-            <span className="student-rate">
-              {all.length ? (
-                <>
-                  {accepted} из {all.length}
-                  <span className="progress-track">
-                    <span style={{ width: (100 * accepted) / all.length + '%' }} />
-                  </span>
-                </>
-              ) : (
-                <span className="muted text-sm">Нет заданий</span>
-              )}
-            </span>
-            <ChevronRight className="quiet" size={18} />
-          </button>
-        );
-      })}
-      {!filtered.length && <Empty icon={Search} title="Ученик не найден" />}
-    </section>
+              <span className="row-body student-next">
+                {next ? (
+                  <>
+                    <b>
+                      {humanDay(next.startsAt, zone)}, {clockTime(next.startsAt, zone)}
+                    </b>
+                    <small>{next.title}</small>
+                  </>
+                ) : (
+                  <small>Нет занятий</small>
+                )}
+              </span>
+              <span className="student-rate">
+                {all.length ? (
+                  <>
+                    {accepted} из {all.length}
+                    <span className="progress-track">
+                      <span style={{ width: (100 * accepted) / all.length + '%' }} />
+                    </span>
+                  </>
+                ) : (
+                  <span className="muted text-sm">Нет заданий</span>
+                )}
+              </span>
+              <ChevronRight className="quiet" size={18} />
+            </button>
+          );
+        })}
+        {!filtered.length && <Empty icon={Search} title="Ученик не найден" />}
+      </section>
+    </div>
   );
 }
 function Student({ person: p }: { person: Pair }) {
@@ -421,7 +441,7 @@ function Student({ person: p }: { person: Pair }) {
   const setNotes = (text: string) =>
     setDraft(p.id, text === saved ? undefined : { text, previous: draft?.previous ?? saved });
   const action = useAction();
-  const list = lessons.filter((l) => l.pairId === p.id);
+  const list = lessons.filter((l) => attends(l, p.id));
   const upcoming = list.filter(active);
   const history = list.filter((l) => l.status === 'DONE').reverse();
   const work = tasks.filter((t) => t.pairId === p.id);

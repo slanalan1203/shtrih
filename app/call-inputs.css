@@ -48,7 +48,7 @@
 }
 .input-title > span,
 .input-picker .input-tip {
-  color: #556259;
+  color: var(--secondary-ink);
   font-size: 13px;
 }
 .input-title > span {
@@ -60,14 +60,14 @@
   width: 70px;
   height: 10px;
   border-radius: 3px;
-  background: #dee5df;
+  background: var(--edge-color);
   mask-image: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
 }
 .mic-meter > span {
   display: block;
   width: 100%;
   height: 100%;
-  background: #197247;
+  background: var(--graph);
   transform-origin: left center;
   transform: scaleX(0);
   transition: transform 75ms linear;
@@ -80,7 +80,7 @@
   display: block;
   appearance: none;
   cursor: pointer;
-  background: #f9faf8;
+  background: var(--field-bg);
   padding: 0 38px 0 13px;
   font-size: 14px;
   height: 46px;
@@ -93,7 +93,7 @@
   cursor: wait;
 }
 .input-dropdown svg {
-  color: #4a6054;
+  color: var(--secondary-ink);
   position: absolute;
   right: 12px;
   top: 50%;
@@ -123,7 +123,7 @@
 .input-actions .btn-ghost {
   padding-inline: 5px;
   font-weight: 500;
-  color: #234f3d;
+  color: var(--accent-deep);
 }
 .input-actions .btn-primary {
   border-radius: 999px;

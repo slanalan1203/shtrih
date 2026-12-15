@@ -2,20 +2,9 @@
 @source '../components';
 
 :root {
-  --ink: #131912;
-  --muted: #616962;
-  --quiet: #636c65;
-  --accent: #19513b;
-  --accent-deep: #0e3c2a;
-  --pale: #eef2ee;
-  --canvas: #f6f7f4;
-  --line: #e4e6e2;
-  --shadow: 0 2px 3px #16201503, 0 6px 12px #111f2402;
   --round: 21px;
   --display: 'Onest Variable', Arial, sans-serif;
   --body: var(--display);
-  --success: #067557;
-  --danger: #c5394b;
   --hand: Caveat, cursive;
 }
 * {
@@ -99,8 +88,8 @@ select,
 textarea {
   width: 100%;
   min-width: 0;
-  background: #fff;
-  border: 1px solid #dfe4de;
+  background: var(--field-bg);
+  border: 1px solid var(--field-line);
   border-radius: 11px;
   padding: 11px 13px;
   color: var(--ink);
@@ -111,7 +100,7 @@ textarea {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #56645d;
+  color: var(--secondary-ink);
 }
 textarea {
   resize: vertical;
@@ -121,8 +110,8 @@ textarea {
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: #18513a;
-  box-shadow: 0 0 0 3px #19513b17;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--halo);
 }
 input[type='checkbox'],
 input[type='radio'] {
@@ -140,7 +129,7 @@ input[type='file']::file-selector-button {
   cursor: pointer;
 }
 :focus-visible:not(input, textarea, select) {
-  outline: 3px solid #255e3d99;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 ::selection {
@@ -159,7 +148,7 @@ input[type='file']::file-selector-button {
   gap: 8px;
   font: 720 26px/1 var(--display);
   letter-spacing: -1.6px;
-  color: #18241d;
+  color: var(--strong-ink);
 }
 .brand svg {
   color: var(--accent);
@@ -209,7 +198,7 @@ input[type='file']::file-selector-button {
   height: 19px;
 }
 .btn-primary {
-  color: white;
+  color: var(--on-accent);
   background: var(--accent);
   box-shadow: 0 2px 3px #19513b17;
 }
@@ -218,14 +207,14 @@ input[type='file']::file-selector-button {
   box-shadow: 0 4px 11px #19513b22;
 }
 .btn-secondary {
-  background: white;
-  border-color: #dfe4de;
+  background: var(--surface);
+  border-color: var(--field-line);
   color: var(--ink);
 }
 .btn-secondary:hover:not(:disabled),
 .btn-ghost:hover:not(:disabled) {
   color: var(--accent);
-  background: #f1f3ef;
+  background: var(--hover);
 }
 .btn-ghost {
   color: var(--muted);
@@ -242,11 +231,11 @@ input[type='file']::file-selector-button {
   background: var(--pale);
 }
 .btn-soft:hover:not(:disabled) {
-  background: #e9ece7;
+  background: var(--hover-strong);
 }
 .btn-light {
   background: white;
-  color: var(--accent-deep);
+  color: #0e3c2a;
 }
 .btn-light:hover {
   background: #f1f3ef;
@@ -257,7 +246,7 @@ input[type='file']::file-selector-button {
   gap: 5px;
 }
 .more:hover {
-  color: #18513a;
+  color: var(--accent);
 }
 .avatar {
   display: inline-flex;
@@ -292,7 +281,7 @@ input[type='file']::file-selector-button {
   bottom: 0.01em;
   width: 100%;
   height: 0.42em;
-  color: #3e895d;
+  color: var(--underline);
   pointer-events: none;
 }
 .row-body > .person-name {
@@ -335,7 +324,7 @@ button:hover .person-name {
   display: grid;
   place-items: center;
   border-radius: 17px;
-  background: #edf1ec;
+  background: var(--neutral-bg);
   width: 50px;
   height: 50px;
   color: var(--accent);
@@ -361,7 +350,7 @@ button:hover .person-name {
 .field > span {
   font-size: 13px;
   font-weight: 550;
-  color: #344239;
+  color: var(--label);
 }
 .field > small,
 .hint {
@@ -395,7 +384,7 @@ button:hover .person-name {
   align-items: flex-start;
   gap: 7px;
   color: var(--danger);
-  background: #fff1f2;
+  background: var(--danger-bg);
   border-radius: 11px;
   padding: 11px 14px;
   font-size: 14px;
@@ -407,13 +396,13 @@ button:hover .person-name {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: #12192e55;
+  background: var(--scrim);
   backdrop-filter: blur(4px);
   z-index: 90;
   animation: fade 0.16s ease;
 }
 .modal {
-  background: white;
+  background: var(--raised);
   position: fixed;
   z-index: 91;
   top: 50%;

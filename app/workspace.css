@@ -1,6 +1,6 @@
 .count {
   margin-left: auto;
-  background: #edf1ec;
+  background: var(--neutral-bg);
   color: var(--accent);
   font-size: 12px;
   font-family: var(--body);
@@ -83,7 +83,7 @@
 }
 .panel {
   padding: 23px 25px;
-  background: white;
+  background: var(--surface);
   border-radius: var(--round);
   box-shadow: var(--shadow);
   border: 1px solid var(--line);
@@ -103,11 +103,11 @@
   letter-spacing: -0.033em;
 }
 .count {
-  color: #18513a;
+  color: var(--accent);
   font-size: 12px;
   margin: 0;
   border-radius: 8px;
-  background: #edf1ec;
+  background: var(--neutral-bg);
 }
 .panel-top .more {
   flex-shrink: 0;
@@ -130,11 +130,11 @@
   padding: 4px 0 6px;
 }
 .faded {
-  color: #56645d;
+  color: var(--secondary-ink);
 }
 .calendar-cell.today > b {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .agenda,
@@ -163,7 +163,7 @@
 .notice-list button + button,
 .student-table-row + .student-table-row,
 .log-item + .log-item {
-  border-top: 1px solid #e9ece7;
+  border-top: 1px solid var(--divider);
 }
 .lesson-row {
   min-height: 80px;
@@ -196,7 +196,7 @@
 .row-marker {
   height: 34px;
   width: 3px;
-  background: #f2f4f0;
+  background: var(--subtle);
   border-radius: 10px;
   margin-right: 2px;
   box-shadow: inset 0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent);
@@ -245,7 +245,7 @@
   color: var(--accent);
 }
 .lesson-row .btn-icon {
-  color: #56645d;
+  color: var(--secondary-ink);
   width: 36px;
   height: 36px;
 }
@@ -291,25 +291,25 @@
   line-height: 1.36;
 }
 .status-ASSIGNED {
-  background: #edf1ec;
-  color: #18513a;
+  background: var(--neutral-bg);
+  color: var(--accent);
 }
 .status-SUBMITTED {
-  background: #fff4db;
-  color: #92580e;
+  background: var(--warning-bg);
+  color: var(--warning-ink);
 }
 .status-ACCEPTED,
 .success {
-  background: #def7ef;
-  color: #077452;
+  background: var(--success-bg);
+  color: var(--success);
 }
 .status-REVISION {
-  background: #ffebe6;
-  color: #ae482a;
+  background: var(--revision-bg);
+  color: var(--revision-ink);
 }
 .neutral {
-  background: #e9ece7;
-  color: #56645d;
+  background: var(--divider);
+  color: var(--secondary-ink);
 }
 .task-date.late,
 .btn.cancel-link {
@@ -377,14 +377,14 @@
   margin: 12px 0;
   display: block;
   border-radius: 10px;
-  background: #edf1ec;
+  background: var(--neutral-bg);
   overflow: hidden;
   width: 100%;
 }
 .progress-track > span {
   display: block;
   height: 7px;
-  background: #18513a;
+  background: var(--accent);
   border-radius: 10px;
 }
 .progress-card p {
@@ -398,17 +398,17 @@
 }
 .metrics > div {
   padding: 24px 26px;
-  background: #e9ece7;
+  background: var(--divider);
   border-radius: var(--round);
   color: var(--accent-deep);
 }
 .metrics > div:nth-child(2) {
-  background: #dbf5e9;
-  color: #157052;
+  background: var(--success-bg);
+  color: var(--success);
 }
 .metrics > div:nth-child(3) {
-  background: #ffeadc;
-  color: #a5502b;
+  background: var(--revision-bg);
+  color: var(--revision-ink);
 }
 .metrics b {
   display: block;
@@ -436,7 +436,7 @@
   min-width: 0;
 }
 .bars span {
-  background: #18513a;
+  background: var(--accent);
   width: min(60%, 46px);
   border-radius: 8px 8px 1px 1px;
 }
@@ -481,7 +481,7 @@
   align-items: center;
 }
 .seg {
-  background: #f1f3ef;
+  background: var(--hover);
   padding: 3px;
   border-radius: 11px;
   gap: 3px;
@@ -498,7 +498,7 @@
   color: var(--ink);
   font-weight: 550;
   box-shadow: 0 1px 5px #1f2c5312;
-  background: white;
+  background: var(--raised);
 }
 .calendar-grid {
   display: grid;
@@ -511,7 +511,7 @@
   display: block;
   text-align: center;
   padding: 9px 0;
-  background: #f7f8f6;
+  background: var(--recessed);
 }
 .calendar-cell {
   display: flex;
@@ -530,14 +530,14 @@
   border-right: 0;
 }
 .calendar-cell:hover {
-  background: #f7f8f6;
+  background: var(--recessed);
 }
 .calendar-cell.faded {
-  background: #f7f8f6;
+  background: var(--recessed);
 }
 .calendar-cell[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1.5px #18513a;
-  background: #f1f3ef;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: var(--hover);
 }
 .calendar-cell b {
   font-weight: 550;
@@ -552,7 +552,7 @@
   border-radius: 6px;
   max-width: 100%;
   padding: 4px 7px;
-  background: #f2f4f0;
+  background: var(--subtle);
   color: var(--accent);
   font-weight: 500;
   line-height: 1.35;
@@ -562,8 +562,8 @@
   font-size: 12px;
 }
 .cell-event.cancelled {
-  color: #56645d;
-  background: #f1f3ef;
+  color: var(--secondary-ink);
+  background: var(--hover);
   text-decoration: line-through;
 }
 .cell-dots {
@@ -632,8 +632,8 @@
   padding-inline: 0;
 }
 .actions .cancel-link:hover {
-  background: white;
-  color: #ae2634;
+  background: var(--surface);
+  color: var(--danger-deep);
   text-decoration: underline;
 }
 .date-row .field:first-child {
@@ -647,7 +647,7 @@
 .toolbar input {
   width: min(360px, 100%);
   height: 44px;
-  background: white;
+  background: var(--field-bg);
 }
 .toolbar select {
   min-width: 150px;
@@ -689,7 +689,7 @@
   padding: 12px 10px;
   color: var(--muted);
   font-size: 13px;
-  background: #f7f8f6;
+  background: var(--recessed);
   border-radius: 10px;
 }
 .student-table-row {
@@ -702,7 +702,7 @@
 }
 .student-rate {
   gap: 12px;
-  color: #344239;
+  color: var(--label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   font-size: 13px;
@@ -746,7 +746,7 @@
 .notice-conflict {
   padding: 10px 12px;
   border-radius: 12px;
-  background: #fff5d8;
+  background: var(--warning-bg);
   font-size: 13px;
   margin: 12px 0;
 }
@@ -892,8 +892,8 @@
   border-radius: 12px;
   justify-content: center;
   overflow: hidden;
-  border: 1px dashed #c8d1c9;
-  background: #f7f8f6;
+  border: 1px dashed var(--edge-color);
+  background: var(--recessed);
   color: var(--accent);
   font-weight: 500;
   font-size: 14px;
@@ -901,10 +901,10 @@
   flex-wrap: wrap;
 }
 .upload-area:hover {
-  background: #edf1ec;
+  background: var(--neutral-bg);
 }
 .upload-area:focus-within {
-  outline: 2px solid #18513a;
+  outline: 2px solid var(--accent);
 }
 .upload-area small {
   font-size: 12px;
@@ -939,7 +939,7 @@
   margin-bottom: 10px;
 }
 .result-card p {
-  color: #344239;
+  color: var(--label);
   font-size: 14px;
 }
 .material > div:first-child,
@@ -950,13 +950,13 @@
 }
 .material:hover {
   transform: translateY(-2px);
-  border-color: #c8d1c9;
+  border-color: var(--edge-color);
   box-shadow: 0 6px 18px #21347708;
 }
 .file-icon {
   width: 48px;
   height: 48px;
-  background: #f2f4f0;
+  background: var(--subtle);
   color: var(--accent);
   display: grid;
   place-items: center;

@@ -11,6 +11,7 @@ struct InkLayout: Decodable, Equatable, Sendable {
     let revision: Int
     let enabled, pressure, hover: Bool
     let color: String
+    let previewColor: String?
     let width: CGFloat
     let screen, frame, view: [CGFloat]
     let holes: [[CGFloat]]
@@ -26,6 +27,7 @@ struct InkLayout: Decodable, Equatable, Sendable {
               UUID(uuidString: s.session) != nil, UUID(uuidString: s.lesson) != nil,
               page.pathComponents.dropFirst(2).first?.lowercased() == s.lesson.lowercased(),
               ["#212943","#4659ed","#009e86","#f06b39","#da407f","#9256d9"].contains(s.color),
+              (s.previewColor ?? s.color).range(of: "^#[a-fA-F0-9]{6}$", options: .regularExpression) != nil,
               (1...16).contains(s.width), s.screen.count == 2,
               s.screen.allSatisfy({ (1...16_384).contains($0) }),
               s.view.count == 3, abs(s.view[0]) <= 100_000_000, abs(s.view[1]) <= 100_000_000,
@@ -71,7 +73,7 @@ struct InkPlacement: Equatable, Sendable {
 }
 
 struct InkBrush: Sendable {
-    let color: String
+    let color, previewColor: String
     let width, nativeWidth: CGFloat
     let placement: InkPlacement
     let pressure: Bool
@@ -79,6 +81,7 @@ struct InkBrush: Sendable {
 
     init(_ layout: InkLayout, at placement: InkPlacement) {
         color = layout.color
+        previewColor = layout.previewColor ?? layout.color
         width = layout.width
         pressure = layout.pressure
         self.placement = placement

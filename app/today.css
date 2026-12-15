@@ -109,7 +109,7 @@
   padding-inline: 22px;
   font-size: 14px;
   gap: 10px;
-  color: var(--ink);
+  color: #131912;
 }
 .next-card .btn:hover {
   background: #e8f4ec;
@@ -169,11 +169,11 @@
 }
 .week-strip [aria-current='date'],
 .week-strip [aria-current='date']:hover {
-  background: #1b4533;
-  color: white;
+  background: var(--solid);
+  color: var(--on-accent);
 }
 .week-strip [aria-current='date'] small {
-  color: white;
+  color: var(--on-accent);
 }
 .week-strip [aria-current='date'].marked i {
   background: #d2f68e;
@@ -216,7 +216,7 @@
 .roster-person time {
   font-size: 14px;
   font-weight: 470;
-  color: #37463d;
+  color: var(--label);
   letter-spacing: -0.02em;
 }
 .roster-person .row-body {
@@ -247,11 +247,11 @@
   gap: 16px;
 }
 .review-shortcut:hover {
-  background: white;
-  border-color: #cdd4ce;
+  background: var(--surface);
+  border-color: var(--edge-color);
 }
 .review-shortcut > svg:first-child {
-  color: #36604d;
+  color: var(--accent);
 }
 .review-shortcut .row-body {
   gap: 2px;
@@ -276,8 +276,8 @@
   height: 38px;
 }
 .lesson-row .btn-icon.btn-soft {
-  color: white;
-  background: #1b4533;
+  color: var(--on-accent);
+  background: var(--solid);
 }
 .lesson-row .btn-icon.btn-soft:hover {
   background: var(--accent);
@@ -285,7 +285,7 @@
 .row-marker {
   height: 28px;
   width: 2px;
-  background: #d3d9d4;
+  background: var(--edge-color);
   box-shadow: none;
 }
 .main-col > .next-card + .agenda .lesson-row + .lesson-row {
@@ -307,13 +307,13 @@
   display: block;
   width: 9px;
   height: 9px;
-  background: #fff;
-  box-shadow: inset 0 0 0 2px #c7cbc7;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--edge-color);
   position: relative;
   flex: none;
 }
 .main-col > .next-card + .agenda .highlight .row-marker {
-  background: #236044;
+  background: var(--graph);
   box-shadow: 0 0 0 5px #23604412;
 }
 .main-col > .next-card + .agenda .lesson-row:has(+ .lesson-row) .row-marker::after {
@@ -323,11 +323,11 @@
   left: 4px;
   height: 57px;
   width: 1px;
-  background: #dde0dc;
+  background: var(--edge-color);
 }
 .student-table-head {
-  background: #f6f7f4;
-  color: #56645d;
+  background: var(--canvas);
+  color: var(--secondary-ink);
 }
 .student-table-row .person-name {
   font-size: 17px;
@@ -339,7 +339,7 @@
   font-size: 15px;
 }
 .student-rate .progress-track > span {
-  background: #2a694e;
+  background: var(--graph);
 }
 .student-banner .person-name {
   font-size: 24px;

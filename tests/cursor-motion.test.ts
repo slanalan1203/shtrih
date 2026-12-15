@@ -57,3 +57,24 @@ test('У каждого устройства свой указатель, отк
   positions.set('first', { x: 3, y: 0 });
   assert.equal(changes, 4);
 });
+
+test('Плавная остановка смягчает скачки скорости в кадрах, конечная точка остаётся точной', () => {
+  const p = new CursorMotion();
+  const frames: { raw: number; shown: number }[] = [];
+  for (let ms = 0; ms <= 560; ms += 8) {
+    if (ms % 72 === 0 && ms <= 360) p.push({ x: ms, y: 0, gapMs: 48 }, ms, 1, false);
+    frames.push({ raw: p.sample(ms).x, shown: p.paint(ms).x });
+  }
+  const jerk = (key: 'raw' | 'shown') =>
+    frames
+      .slice(2)
+      .reduce((sum, f, i) => sum + Math.abs(f[key] - 2 * frames[i + 1][key] + frames[i][key]), 0);
+  assert.ok(jerk('shown') < jerk('raw') * 0.8);
+  assert.ok(frames.every((f, i) => f.shown >= (frames[i - 1]?.shown ?? 0) && f.shown <= f.raw));
+  assert.equal(frames[60].shown, 360);
+  assert.equal(p.animating, false);
+  p.push({ x: 1000, y: 20 }, 600, 1, false);
+  assert.equal(p.paint(600).x, 1000);
+  p.push({ x: 1002, y: 21 }, 603, 1, true);
+  assert.equal(p.paint(603).x, 1002);
+});

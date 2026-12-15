@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { db, type Tx } from './database';
 import { accessible, requireThat, invalidTime } from './errors';
 import { actor, id, optionalText, cleanText } from './security';
-import { people, teaching, withUser } from './access';
+import { links, enrolled } from './groups';
+import { people, teaching, withUser, teacher, lessonWithPair } from './access';
 import { lockAttachments } from './files';
 import { localSchedule } from '../lib/time';
 import { canChangeTask, taskNames, type TaskStatus } from '../lib/types';
@@ -17,12 +18,15 @@ const details = z.object({
     .default([])
     .refine((list) => new Set(list).size === list.length),
 });
-const create = details.extend({
-  pairId: id,
-  title: cleanText(140),
-  dueAt: z.string().max(20),
-  lessonId: id.optional(),
-});
+const create = details
+  .extend({
+    pairId: id.optional(),
+    allStudents: z.literal(true).optional(),
+    title: cleanText(140),
+    dueAt: z.string().max(20),
+    lessonId: id.optional(),
+  })
+  .refine((v) => (v.allStudents ? !!v.lessonId && !v.pairId : !!v.pairId));
 const edit = details.extend({ status: z.enum(['SUBMITTED', 'REVISION', 'ACCEPTED']), lastEntryId: id });
 async function record(
   tx: Tx,
@@ -30,6 +34,7 @@ async function record(
   authorId: string,
   status: TaskStatus,
   input: z.infer<typeof details>,
+  shared = false,
 ) {
   requireThat(
     input.text || input.files.length || status === 'ACCEPTED',
@@ -37,14 +42,14 @@ async function record(
     'Добавьте сообщение или прикрепите файл.',
   );
   if (status === 'REVISION') requireThat(input.text, 400, 'Напишите, что нужно доработать.');
-  await lockAttachments(tx, authorId, input.files);
+  if (!shared) await lockAttachments(tx, authorId, input.files);
   return tx.entry.create({
     data: {
       taskId,
       authorId,
       status,
       text: input.text,
-      files: { connect: input.files.map((id) => ({ id })) },
+      [shared ? 'sharedFiles' : 'files']: { connect: input.files.map((id) => ({ id })) },
     },
   });
 }
@@ -53,32 +58,51 @@ export function taskRouter(events: Events) {
   r.post('/tasks', async (req, res) => {
     const me = actor(res);
     const input = create.parse(req.body);
-    const pair = await teaching(db, me, input.pairId);
+    teacher(me);
     const dueAt = localSchedule(input.dueAt, me.timezone)?.[0];
     requireThat(dueAt, 400, invalidTime);
     requireThat(dueAt > new Date(), 400, 'Срок сдачи должен быть в будущем.');
-    if (input.lessonId)
-      accessible(
-        await db.lesson.findFirst({
-          where: { id: input.lessonId, pairId: pair.id, status: { not: 'CANCELLED' } },
-        }),
-      );
-    const task = await db.$transaction(async (tx) => {
-      const t = await tx.task.create({
-        data: { title: input.title, pairId: pair.id, dueAt, lessonId: input.lessonId },
-      });
-      await record(tx, t.id, me.id, 'ASSIGNED', input);
-      await tx.notice.create({
-        data: {
-          userId: pair.studentId,
-          text: 'Новое задание «' + t.title + '»',
-          target: '/homework/' + t.id,
-        },
-      });
-      return t;
+    const { rows, pairs } = await db.$transaction(async (tx) => {
+      const pairs = input.allStudents
+        ? enrolled(
+            accessible(
+              await tx.lesson.findFirst({
+                where: { id: input.lessonId!, pair: { teacherId: me.id }, status: { not: 'CANCELLED' } },
+                select: links,
+              }),
+            ),
+          )
+        : [await teaching(tx, me, input.pairId!)];
+      if (input.allStudents) {
+        requireThat(pairs.length > 1, 400, 'Выберите групповое занятие.');
+        await lockAttachments(tx, me.id, input.files);
+      } else if (input.lessonId) {
+        accessible(
+          await tx.lesson.findFirst({
+            where: { id: input.lessonId, ...lessonWithPair(pairs[0].id), status: { not: 'CANCELLED' } },
+            select: { id: true },
+          }),
+        );
+      }
+      const rows = [];
+      for (const pair of pairs) {
+        const t = await tx.task.create({
+          data: { title: input.title, pairId: pair.id, dueAt, lessonId: input.lessonId },
+        });
+        await record(tx, t.id, me.id, 'ASSIGNED', input, input.allStudents);
+        await tx.notice.create({
+          data: {
+            userId: pair.studentId,
+            text: 'Новое задание «' + t.title + '»',
+            target: '/homework/' + t.id,
+          },
+        });
+        rows.push(t);
+      }
+      return { rows, pairs };
     });
-    events.refresh(people(pair));
-    res.json(task);
+    events.refresh([me.id, ...pairs.map((p) => p.studentId)]);
+    res.json(input.allStudents ? { tasks: rows } : rows[0]);
   });
   r.post('/tasks/:id/entries', async (req, res) => {
     const me = actor(res);

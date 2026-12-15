@@ -39,7 +39,7 @@ final class ClassroomBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         let receiver = InkReceiver()
         config.userContentController.add(receiver, name: "shtrihInk")
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.__shtrihPencil = true; window.__shtrihPencilKit = 1;",
+            source: "window.__shtrihPencil = true; window.__shtrihPencilKit = 1; window.__shtrihThemedInk = true;",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: config)
         super.init()

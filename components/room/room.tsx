@@ -1,5 +1,12 @@
 'use client';
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Check,
@@ -25,7 +32,10 @@ import {
   VideoOff,
   X,
 } from 'lucide-react';
-import type { Me, Person, RoomInfo } from '@/lib/types';
+import { GroupCall, RosterButton, participants } from './group-call';
+import { silent } from './peer-link';
+import { shortName } from '@/lib/groups';
+import type { Me, Face, RoomInfo } from '@/lib/types';
 import type { MediaState } from '@/lib/wire';
 import { api, HttpError, messageOf } from '@/lib/http';
 import { clockTime } from '@/lib/time';
@@ -36,6 +46,7 @@ import { InputPicker, rearCamera } from './input-picker';
 import { PairTablet } from './devices';
 import { lessonMode, lessonPath, type LessonMode } from '@/lib/lesson-mode';
 import { ModeChoices } from '../entry-modes';
+import { ThemePicker } from '../theme';
 import { useSpeaking } from './speech';
 
 export function RoomLoader({ id, boardOnly = false }: { id: string; boardOnly?: boolean }) {
@@ -88,6 +99,9 @@ function Tile({
   media,
   stream,
   person,
+  spot = false,
+  presenting = false,
+  label,
   local = false,
   microphone,
   level,
@@ -97,7 +111,10 @@ function Tile({
 }: {
   media: MediaState;
   stream: MediaStream | null;
-  person: Person;
+  person: Face;
+  spot?: boolean;
+  presenting?: boolean;
+  label?: string;
   local?: boolean;
   microphone?: MediaStreamTrack | null;
   level?: RefObject<HTMLSpanElement | null>;
@@ -110,28 +127,29 @@ function Tile({
     media.mic ? (local ? microphone : stream?.getAudioTracks()[0]) : null,
     level,
   );
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<MediaStream | null>(null);
   useEffect(() => {
     const video = ref.current!;
+    video.muted = local || media.screen;
     video.srcObject = stream;
     if (stream)
-      void video
-        .play()
-        .then(() => setBlocked(false))
-        .catch((e) => {
-          if (e.name === 'NotAllowedError') setBlocked(true);
-        });
+      void video.play().catch((e) => {
+        if (e.name === 'NotAllowedError' && video.srcObject === stream) setBlocked(stream);
+      });
     return () => {
       video.srcObject = null;
     };
-  }, [stream]);
+  }, [stream, local, media.screen]);
   const visible = (media.camera || media.screen) && !!stream;
   return (
     <div
+      data-user={person.id}
       className={cn(
         'video-tile',
         speaking && 'is-speaking',
         expanded && 'is-expanded',
+        spot && 'is-spot',
+        presenting && 'is-presenter',
         local && 'is-local',
         media.screen && 'is-screen',
       )}
@@ -139,10 +157,14 @@ function Tile({
       <video
         ref={ref}
         autoPlay
-        muted={local}
+        muted={local || media.screen}
         playsInline
-        aria-label={local ? 'Моё видео' : 'Видео собеседника'}
-        data-testid={local ? 'local-video' : 'remote-video'}
+        data-blocked={stream && blocked === stream ? 'true' : undefined}
+        onPlaying={() => setBlocked(null)}
+        aria-label={
+          media.screen ? 'Экран · ' + person.name : local ? 'Моё видео' : 'Видео · ' + person.name
+        }
+        data-testid={media.screen ? 'screen-video' : local ? 'local-video' : 'remote-video'}
         className={cn(
           !visible && 'no-video',
           local && !media.screen && !rearCamera(stream?.getVideoTracks()[0]) && 'mirror',
@@ -150,22 +172,23 @@ function Tile({
       />
       {!visible && <Avatar person={person} size={52} />}
       <span className="tile-name">
-        {!media.mic && <MicOff size={13} />}
+        {!media.screen && !media.mic && <MicOff size={13} />}
         {media.screen ? 'Экран · ' : ''}
-        {local ? 'Вы' : person.name.split(' ')[0]}
+        {local ? 'Вы' : (label ?? person.name.split(' ')[0])}
       </span>
       {connection === 'waiting' && <small>Ожидание</small>}
-      {blocked && (
-        <Button
-          size="sm"
-          className="allow-play"
-          onClick={() => ref.current?.play().then(() => setBlocked(false))}
-        >
-          <Play />
-          Включить звук
-        </Button>
-      )}
-      <IconButton label={expanded ? 'Свернуть видео' : 'Развернуть видео'} onClick={expand}>
+      <IconButton
+        label={
+          media.screen
+            ? expanded
+              ? 'Свернуть демонстрацию'
+              : 'Развернуть демонстрацию'
+            : expanded
+              ? 'Свернуть видео'
+              : 'Развернуть видео'
+        }
+        onClick={expand}
+      >
         {expanded ? <Minimize2 /> : <Expand />}
       </IconButton>
     </div>
@@ -188,14 +211,14 @@ function Chat({
   room,
   state,
   me,
-  peer,
+  people,
   readOnly,
   close,
 }: {
   room: Classroom;
   state: RoomState;
   me: Me;
-  peer: Person;
+  people: Face[];
   readOnly: boolean;
   close: () => void;
 }) {
@@ -215,7 +238,7 @@ function Chat({
   return (
     <section className="room-chat">
       <div className="chat-title">
-        <h3>Чат занятия</h3>
+        <h3>{people.length > 2 ? 'Общий чат' : 'Чат занятия'}</h3>
         <IconButton label="Скрыть чат" onClick={close}>
           <X />
         </IconButton>
@@ -229,7 +252,11 @@ function Chat({
         {state.messages.map((m) => (
           <div key={m.id} className={cn('bubble', m.authorId === me.id && 'mine')}>
             <div>
-              <b>{m.authorId === me.id ? 'Вы' : peer.name.split(' ')[0]}</b>
+              <b>
+                {m.authorId === me.id
+                  ? 'Вы'
+                  : (people.find((p) => p.id === m.authorId)?.name ?? 'Участник')}
+              </b>
               <span>{clockTime(m.createdAt, me.timezone)}</span>
             </div>
             <p>{m.text}</p>
@@ -247,7 +274,7 @@ function Chat({
         >
           <textarea
             aria-label="Сообщение"
-            placeholder="Сообщение…"
+            placeholder={people.length > 2 ? 'Сообщение всей группе…' : 'Сообщение…'}
             rows={1}
             maxLength={2500}
             value={message}
@@ -278,13 +305,15 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   const [chat, setChat] = useState(false);
   const [seen, setSeen] = useState(info.messages.length);
   const [mini, setMini] = useState(false);
-  const [devices, setDevices] = useState<'modes' | 'pair' | 'inputs' | null>(null);
+  const [panel, setDevices] = useState<'modes' | 'pair' | 'inputs' | 'members' | null>(null);
+  const invited = state.side?.phase === 'invited';
+  const devices = invited ? null : panel;
   const level = useRef<HTMLSpanElement>(null);
   const [layout, setLayout] = useState<LessonMode>(entry);
   const [alignRequest, setAlignRequest] = useState(0);
   const board = useRef<BoardSettings>(null);
   const [resume, setResume] = useState<BoardSettings | null>(null);
-  const [expanded, expand] = useState<'local' | 'remote' | ''>('');
+  const [expanded, expand] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [finished, setFinished] = useState(false);
@@ -293,6 +322,35 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   const teacher = me.role === 'TEACHER';
   const readOnly = state.status === 'DONE' || state.status === 'CANCELLED';
   const { lesson, peer } = info;
+  const group = !!lesson.students?.length;
+  const people = participants(me, info);
+  const remotePeople = people.filter((p) => p.id !== me.id);
+  const others = remotePeople.flatMap((person) => {
+    const feed = state.peers.find((p) => p.id === person.id);
+    if (!feed && group) return [];
+    return [{ person, feed }];
+  });
+  const shares = others.flatMap(({ person, feed }) =>
+    feed?.media.screen && feed.screen ? [{ person, stream: feed.screen }] : [],
+  );
+  if (state.mine.screen && state.screen) shares.push({ person: me, stream: state.screen });
+  const multi = group || !!shares.length;
+  const count = 1 + others.length + shares.length;
+  const valid =
+    expanded === 'local' ||
+    others.some((o) => o.person.id === expanded) ||
+    shares.some((s) => expanded === 'screen-' + s.person.id);
+  const enlarged = valid && expanded ? expanded : '';
+  const spot = multi && (enlarged || shares.length) ? enlarged || 'screen-' + shares[0].person.id : '';
+  const zoom = (id: string) => () => expand(enlarged === id ? '' : id);
+  const deck = useRef<HTMLDivElement>(null);
+  const firstShare = shares[0]?.person.id;
+  // Mobile WebKit can preserve the previous scroll anchor when the first tile is inserted.
+  useLayoutEffect(() => {
+    if (deck.current && firstShare && !enlarged && !mini)
+      deck.current.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+  }, [firstShare, enlarged, mini]);
+  const groupTalk = state.side?.phase === 'preparing' || state.side?.phase === 'active';
   const tablet = !readOnly && state.device === 'board';
   const video = !readOnly && state.device === 'call';
   const focused = !readOnly && !tablet && layout === 'call';
@@ -326,10 +384,10 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
       window.history.replaceState(window.history.state, '', lessonPath(lesson.id, 'board'));
   }, [tablet, lesson.id]);
   useEffect(() => {
-    if (devices !== 'pair' || !state.paired) return;
+    if (!invited && (panel !== 'pair' || !state.paired)) return;
     const frame = requestAnimationFrame(() => setDevices(null));
     return () => cancelAnimationFrame(frame);
-  }, [state.paired, devices]);
+  }, [state.paired, panel, invited]);
   useEffect(() => room.connect(), [room]);
   useEffect(() => {
     document.addEventListener('selectstart', guardControls);
@@ -401,7 +459,14 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
     );
   return (
     <main
-      className={cn('classroom', focused && 'video-focus')}
+      className={cn(
+        'classroom',
+        focused && 'video-focus',
+        group && 'group-room',
+        groupTalk && 'in-private',
+      )}
+      data-people={state.peers.length}
+      data-talk={state.side?.phase ?? 'group'}
       data-device={readOnly ? 'history' : (state.device ?? 'joining')}
       data-layout={readOnly ? 'history' : activeMode}
       data-paired={state.paired}
@@ -464,7 +529,10 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
               'video-stack',
               !focused && mini && 'mini',
               chat && 'chatting',
-              !focused && !!expanded && 'expanded',
+              !multi && !focused && !!enlarged && 'expanded',
+              multi && 'multi-stack',
+              multi && !!enlarged && 'enlarged-deck',
+              !!shares.length && 'presenting',
             )}
           >
             {focused ? (
@@ -499,28 +567,91 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
                 )}
               </button>
             )}
-            <Tile
-              media={state.theirs}
-              stream={state.remote}
-              person={peer}
-              connection={state.connection}
-              expanded={!focused && expanded === 'remote'}
-              expand={() => expand(expanded === 'remote' ? '' : 'remote')}
-            />
-            <Tile
-              media={state.mine}
-              stream={state.local}
-              microphone={state.microphone}
-              level={level}
-              person={me}
-              local
-              expanded={!focused && expanded === 'local'}
-              expand={() => expand(expanded === 'local' ? '' : 'local')}
-            />
+            {group && !groupTalk && (
+              <RosterButton people={people} state={state} open={() => setDevices('members')} />
+            )}
+            <div ref={deck} className={cn('video-deck', spot && 'has-spot')} data-count={count}>
+              {shares.map(({ person, stream }) => (
+                <Tile
+                  key={'screen-' + person.id}
+                  person={person}
+                  stream={stream}
+                  media={{ mic: false, camera: false, screen: true }}
+                  local={person.id === me.id}
+                  spot={spot === 'screen-' + person.id}
+                  expanded={enlarged === 'screen-' + person.id}
+                  expand={zoom('screen-' + person.id)}
+                />
+              ))}
+              {others.map(({ person, feed }) => (
+                <Tile
+                  key={person.id}
+                  media={{ ...(feed?.media ?? silent), screen: false }}
+                  stream={feed?.stream ?? null}
+                  person={person}
+                  label={shortName(person, people)}
+                  connection={feed?.connection ?? state.connection}
+                  presenting={firstShare === person.id}
+                  spot={spot === person.id}
+                  expanded={(!focused || multi) && enlarged === person.id}
+                  expand={zoom(person.id)}
+                />
+              ))}
+              <Tile
+                key="local"
+                media={{ ...state.mine, screen: false }}
+                stream={state.local}
+                microphone={state.microphone}
+                level={level}
+                person={me}
+                local
+                presenting={firstShare === me.id}
+                spot={spot === 'local'}
+                expanded={(!focused || multi) && enlarged === 'local'}
+                expand={zoom('local')}
+              />
+            </div>
           </aside>
         )}
+        {video && (
+          <Button
+            className="allow-play"
+            size="sm"
+            onClick={() => {
+              // Safari requires playback to start in the user gesture, including for late arrivals.
+              for (const v of deck.current?.querySelectorAll<HTMLVideoElement>('video[data-blocked]') ??
+                [])
+                void v.play().catch(() => {});
+            }}
+          >
+            <Play />
+            Включить звук
+          </Button>
+        )}
         {chat && !tablet && (
-          <Chat room={room} state={state} me={me} peer={peer} readOnly={readOnly} close={toggleChat} />
+          <Chat
+            room={room}
+            state={state}
+            me={me}
+            people={people}
+            readOnly={readOnly}
+            close={toggleChat}
+          />
+        )}
+        {video && group && (
+          <GroupCall
+            state={state}
+            me={me}
+            people={people}
+            room={room}
+            opened={devices === 'members'}
+            close={() => setDevices(null)}
+          />
+        )}
+        {video && state.callNote && (
+          <div className="call-message floating" role="status">
+            {state.callNote}
+          </div>
         )}
         {(state.error || (state.deviceError && devices !== 'inputs')) && (
           <div className="room-warning" role="alert">
@@ -617,6 +748,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
                 : 'Сохраняем изменения на доске…'}
             </p>
           )}
+          <ThemePicker />
           {video && (!state.paired || !focused) && (
             <div className="device-bottom">
               {state.paired ? (

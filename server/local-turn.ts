@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, type Server, type Address } from 'turn-server';
 
-type Grant = { lesson: string; user: string; session: string; expiresAt: number };
+type Grant = { lesson: string; user: string; session: string; expiresAt: number; link?: string };
 const address = '127.0.0.1';
 const grants = new Map<string, Grant>();
 const allocations = new Map<number, string>();
@@ -16,6 +16,7 @@ function revokeWhere(matches: (grant: Grant) => boolean) {
     }
 }
 export const revokeTurnSocket = (socketId: string) => revokeWhere((g) => g.session === socketId);
+export const revokeTurnLink = (id: string) => revokeWhere((g) => g.link === id);
 export const revokeTurnRoom = (id: string) => revokeWhere((g) => g.lesson === id);
 
 function localIce(
@@ -23,13 +24,14 @@ function localIce(
   user: string,
   session: string,
   sessionEnd: number,
+  link?: string,
 ): RTCIceServer | undefined {
   if (!url || !relay) return;
-  revokeTurnSocket(session);
+  if (!link) revokeTurnSocket(session);
   const username = randomBytes(18).toString('hex');
   const credential = randomBytes(32).toString('base64url');
   const expiresAt = Math.min(sessionEnd, Date.now() + 8 * 60 * 60 * 1000);
-  grants.set(username, { lesson, user, session, expiresAt });
+  grants.set(username, { lesson, user, session, expiresAt, link });
   relay.addUser(username, credential);
   return { urls: url, username, credential };
 }
@@ -40,8 +42,9 @@ export function mediaConfig(
   socketId: string,
   sessionEnd: number,
   sameMachine = true,
+  link?: string,
 ): RTCConfiguration {
-  const local = sameMachine && localIce(lesson, user, socketId, sessionEnd);
+  const local = sameMachine && localIce(lesson, user, socketId, sessionEnd, link);
   if (local) return { iceServers: [local], iceTransportPolicy: 'relay' };
   const servers: RTCIceServer[] = [];
   if (process.env.STUN_URL) servers.push({ urls: process.env.STUN_URL });
@@ -64,7 +67,13 @@ export function mediaConfig(
 
 export function paired(a: Grant | undefined, b: Grant | undefined, now = Date.now()) {
   return (
-    !!a && !!b && a.user !== b.user && a.lesson === b.lesson && a.expiresAt > now && b.expiresAt > now
+    !!a &&
+    !!b &&
+    a.user !== b.user &&
+    a.lesson === b.lesson &&
+    a.link === b.link &&
+    a.expiresAt > now &&
+    b.expiresAt > now
   );
 }
 

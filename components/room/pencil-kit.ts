@@ -7,6 +7,7 @@ import type { Classroom } from './session';
 
 type Host = Window & {
   __shtrihPencilKit?: number;
+  __shtrihThemedInk?: boolean;
   webkit?: { messageHandlers?: { shtrihInk?: { postMessage: (value: object) => void } } };
   __shtrihInkReceive?: (packet: Packet) => string;
 };
@@ -102,6 +103,11 @@ export function supportsKit() {
   return typeof window !== 'undefined' && typeof port()?.postMessage === 'function';
 }
 
+// Older native builds use the stored ink color even before pen-up.
+export function legacyInk() {
+  return supportsKit() && !(window as Host).__shtrihThemedInk;
+}
+
 const controls =
   '.floating,.video-tile,.hide-videos,.room-warning,.room-chat,.call-controls,.image-shortcuts,.board-context,.image-drop,.board-editor';
 function rect(el: Element) {
@@ -189,6 +195,11 @@ function connect(svg: SVGSVGElement, room: Classroom, lesson: string, read: () =
       pressure,
       hover,
       color,
+      previewColor: host.__shtrihThemedInk
+        ? getComputedStyle(svg)
+            .getPropertyValue('--pen-' + color.slice(1))
+            .trim() || color
+        : undefined,
       width,
       screen: [innerWidth, innerHeight],
       frame: frame[2] > 0 && frame[3] > 0 ? frame : [0, 0, 1, 1],
@@ -282,6 +293,10 @@ function connect(svg: SVGSVGElement, room: Classroom, lesson: string, read: () =
       )
     )
       schedule();
+  });
+  changes.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-white-paper'],
   });
   changes.observe(document.body, {
     subtree: true,

@@ -17,6 +17,8 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { attends, classNameOf } from '@/lib/groups';
+import { Names } from './groups';
 import { api, upload } from '@/lib/http';
 import { bytesLabel, taskNames, type Asset, type Task, type TaskStatus } from '@/lib/types';
 import { dt, fieldTime, humanDay, nowIn } from '@/lib/time';
@@ -98,7 +100,13 @@ function FileLink({ file }: { file: Asset }) {
 export function TaskForm({ pairId, lessonId, close }: Close & { pairId?: string; lessonId?: string }) {
   const { lessons, zone, pairs, reload, notify } = useSpace();
   const linked = lessons.find((l) => l.id === lessonId);
-  const [chosen, select] = useState(linked?.pairId || pairId || (pairs.length === 1 ? pairs[0].id : ''));
+  const [chosen, select] = useState(
+    linked?.students ? 'class' : linked?.pairId || pairId || (pairs.length === 1 ? pairs[0].id : ''),
+  );
+  const all = chosen === 'class';
+  const classes = lessons.filter((l) => l.students && l.status !== 'CANCELLED').reverse();
+  const [selectedLesson, pickLesson] = useState(linked?.students ? linked.id : '');
+  const recipients = classes.find((l) => l.id === selectedLesson)?.students;
   const files = useFiles();
   const action = useAction();
   const due = nowIn(zone).plus({ days: 3 }).set({ hour: 19, minute: 0 });
@@ -114,21 +122,24 @@ export function TaskForm({ pairId, lessonId, close }: Close & { pairId?: string;
               throw new Error('Опишите задание или прикрепите файл.');
             const added = await api<Task>('tasks', {
               ...f,
+              pairId: all ? undefined : chosen,
+              allStudents: all || undefined,
               lessonId: f.lessonId || undefined,
               files: await files.save(),
             });
             await reload();
             close();
-            go('/homework/' + added.id, true);
-            notify('Задание отправлено ученику');
+            go(all ? '/homework' : '/homework/' + added.id, true);
+            notify(all ? 'Каждый ученик получил задание' : 'Задание отправлено ученику');
           });
         }}
       >
-        <Field label="Ученик">
+        <Field label={all ? 'Получатели' : 'Ученик'}>
           <select required name="pairId" value={chosen} onChange={(e) => select(e.target.value)}>
             <option value="" disabled>
               Выберите ученика
             </option>
+            {classes.length > 0 && <option value="class">Вся группа с занятия</option>}
             {pairs.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.person.name}
@@ -136,16 +147,38 @@ export function TaskForm({ pairId, lessonId, close }: Close & { pairId?: string;
             ))}
           </select>
         </Field>
-        {chosen && (
+        {all && (
+          <>
+            <Field label="Групповое занятие">
+              <select
+                required
+                name="lessonId"
+                value={selectedLesson}
+                onChange={(e) => pickLesson(e.target.value)}
+              >
+                <option value="" disabled>
+                  Выберите занятие
+                </option>
+                {classes.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {dt(l.startsAt, zone).toFormat('dd.MM.yy')} · {classNameOf(l)} · {l.title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {recipients && <Names students={recipients} title="У каждого свой ответ" />}
+          </>
+        )}
+        {chosen && !all && (
           <Field label="Занятие">
             <select
               key={chosen}
               name="lessonId"
-              defaultValue={linked?.pairId === chosen ? linked.id : ''}
+              defaultValue={linked && attends(linked, chosen) ? linked.id : ''}
             >
               <option value="">Без привязки к уроку</option>
               {lessons
-                .filter((l) => l.pairId === chosen && l.status !== 'CANCELLED')
+                .filter((l) => attends(l, chosen) && l.status !== 'CANCELLED')
                 .reverse()
                 .map((l) => (
                   <option key={l.id} value={l.id}>

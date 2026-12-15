@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { io } from 'socket.io-client';
 import { initialCall, VideoCall, type CallState } from './call';
 import { BoardJournal, writeBatch } from './outbox';
+import { shortName } from '@/lib/groups';
 import { PeerPositions } from './cursor-motion';
 import { InkTraffic } from './ink-traffic';
 import {
@@ -186,7 +187,7 @@ export class Classroom {
         if (this.writable()) {
           // Do not even ask for media permission until the server has assigned the call.
           if (result.device === 'call') {
-            this.call ??= new VideoCall(socket, this.me.role === 'TEACHER', this.patch, this.me.id);
+            this.call ??= new VideoCall(socket, this.patch, this.me.id, this.info.lesson.id);
             this.call.ready();
           }
           void this.flush();
@@ -258,7 +259,12 @@ export class Classroom {
     this.pointers.clear();
     this.patch({ previews: {}, pendingInk: new Map() });
   }
-  private receiveCursor = (cursor: Cursor | null, role: CursorSource = 'call', pen?: string) => {
+  private receiveCursor = (
+    cursor: Cursor | null,
+    role: CursorSource = 'call',
+    pen?: string,
+    author?: string,
+  ) => {
     const source = pen ? role + ':' + pen : role;
     if (!this.writable()) return;
     if (cursor?.inkId && cursor.preview === null) {
@@ -272,7 +278,20 @@ export class Classroom {
       return;
     }
     this.cancelTimer(source);
-    if (role !== 'own') this.pointers.set(source, cursor?.inkId ? null : cursor);
+    if (role !== 'own') {
+      const students = this.info.lesson.students;
+      if (!cursor || cursor.inkId) this.pointers.set(source, null);
+      else if (students && author) {
+        const classmates =
+          this.me.role === 'TEACHER' ? [this.me, ...students] : [this.info.peer, ...students];
+        const tone = classmates.findIndex((p) => p.id === author);
+        this.pointers.set(source, {
+          ...cursor,
+          label: tone >= 0 ? shortName(classmates[tone], classmates) : 'Участник',
+          tone,
+        });
+      } else this.pointers.set(source, cursor);
+    }
     // Keep a finished stroke on screen until the ordered board update reaches the peer.
     // These provisional paths have no hit target and never enter undo, export or storage.
     if (cursor?.inkId && cursor.preview?.type === 'pen') {

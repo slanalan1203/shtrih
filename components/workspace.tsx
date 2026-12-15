@@ -26,9 +26,11 @@ import type { Me, Workspace } from '@/lib/types';
 import type { LinkSocket } from '@/lib/wire';
 import { capitalize, nowIn } from '@/lib/time';
 import { Auth } from './auth';
+import { ThemeButton } from './theme';
 import { Space, go, useSpace, useRoute, type Popup, type NoteDraft } from './context';
 import { Avatar, Button, cn, Empty, IconButton, Loading, Mark } from './ui';
 import { Home, History, Progress } from './dashboard';
+import { GroupForm } from './groups';
 import { Schedule, LessonForm } from './schedule';
 import { Profile, Invite, Students, Notifications, SearchDialog } from './people';
 import { Homework, TaskForm, Materials, MaterialForm } from './tasks';
@@ -224,6 +226,7 @@ export function Application() {
         <Screen section={section} id={quick ? '' : id} />
       </Shell>
       {popup?.type === 'lesson' && <LessonForm {...popup} close={close} />}
+      {teacher && popup?.type === 'group' && <GroupForm id={popup.id} close={close} />}
       {popup?.type === 'invite' && <Invite close={close} />}
       {popup?.type === 'profile' && <Profile close={close} />}
       {popup?.type === 'notices' && <Notifications close={close} />}
@@ -402,6 +405,7 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
             >
               <Search />
             </IconButton>
+            <ThemeButton />
             <IconButton
               label="Уведомления"
               className="bell"

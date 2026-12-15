@@ -24,7 +24,9 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       PORT: '3214',
-      LOCAL_TURN: 'false',
+      LOCAL_TURN: 'true',
+      LOCAL_TURN_PORT: '53487',
+      LOCAL_TURN_CONTAINER: 'false',
       AUTH_IP_LIMIT: '120',
       TEACHER_CODE_HASH: '',
       TURN_SECRET: '',

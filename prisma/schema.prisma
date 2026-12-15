@@ -1,7 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output = "../generated/prisma"
-  moduleFormat = "esm"
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  moduleFormat        = "esm"
   importFileExtension = "ts"
 }
 
@@ -29,19 +29,20 @@ enum TaskStatus {
 }
 
 model User {
-  id        String     @id @default(uuid()) @db.Uuid
-  email     String     @unique
+  id        String       @id @default(uuid()) @db.Uuid
+  email     String       @unique
   password  String
   name      String
   role      Role
   timezone  String
-  bio       String     @default("")
-  color     Int        @default(0)
-  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  bio       String       @default("")
+  color     Int          @default(0)
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
   sessions  Session[]
   invites   Invite[]
-  teaches   Pair[]     @relation("teacher")
-  studies   Pair[]     @relation("student")
+  teaches   Pair[]       @relation("teacher")
+  studies   Pair[]       @relation("student")
+  groups    StudyGroup[]
   messages  Message[]
   assets    Asset[]
   materials Material[]
@@ -71,31 +72,71 @@ model Invite {
 }
 
 model Pair {
-  id        String     @id @default(uuid()) @db.Uuid
-  teacherId String     @db.Uuid
-  studentId String     @db.Uuid
-  notes     String     @default("")
-  createdAt DateTime   @default(now()) @db.Timestamptz(3)
-  teacher   User       @relation("teacher", fields: [teacherId], references: [id])
-  student   User       @relation("student", fields: [studentId], references: [id])
-  lessons   Lesson[]
-  tasks     Task[]
-  materials Material[]
+  id           String        @id @default(uuid()) @db.Uuid
+  teacherId    String        @db.Uuid
+  studentId    String        @db.Uuid
+  notes        String        @default("")
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  teacher      User          @relation("teacher", fields: [teacherId], references: [id])
+  student      User          @relation("student", fields: [studentId], references: [id])
+  lessons      Lesson[]
+  guestLessons LessonGuest[]
+  memberships  GroupMember[]
+  tasks        Task[]
+  materials    Material[]
 
   @@unique([teacherId, studentId])
   @@index([studentId])
 }
 
+// A named list is an editable template. Lesson access never depends on it.
+model StudyGroup {
+  id        String        @id @default(uuid()) @db.Uuid
+  teacherId String        @db.Uuid
+  name      String
+  nameKey   String
+  version   Int           @default(1)
+  teacher   User          @relation(fields: [teacherId], references: [id])
+  members   GroupMember[]
+
+  @@unique([teacherId, nameKey])
+}
+
+model GroupMember {
+  groupId  String     @db.Uuid
+  pairId   String     @db.Uuid
+  position Int
+  group    StudyGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  pair     Pair       @relation(fields: [pairId], references: [id])
+
+  @@id([groupId, pairId])
+  @@index([pairId])
+}
+
+// The first pupil remains in Lesson.pairId. Existing individual lessons need no migration.
+model LessonGuest {
+  lessonId String @db.Uuid
+  pairId   String @db.Uuid
+  position Int
+  lesson   Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  pair     Pair   @relation(fields: [pairId], references: [id])
+
+  @@id([lessonId, pairId])
+  @@index([pairId])
+}
+
 model Lesson {
-  id         String       @id @default(uuid()) @db.Uuid
-  pairId     String       @db.Uuid
-  seriesId   String?      @db.Uuid
+  id         String        @id @default(uuid()) @db.Uuid
+  pairId     String        @db.Uuid
+  groupName  String?
+  guests     LessonGuest[]
+  seriesId   String?       @db.Uuid
   title      String
-  startsAt   DateTime     @db.Timestamptz(3)
+  startsAt   DateTime      @db.Timestamptz(3)
   duration   Int
-  status     LessonStatus @default(PLANNED)
-  finishedAt DateTime?    @db.Timestamptz(3)
-  pair       Pair         @relation(fields: [pairId], references: [id])
+  status     LessonStatus  @default(PLANNED)
+  finishedAt DateTime?     @db.Timestamptz(3)
+  pair       Pair          @relation(fields: [pairId], references: [id])
   messages   Message[]
   tasks      Task[]
   board      Board?
@@ -141,33 +182,35 @@ model Task {
 }
 
 model Entry {
-  id        String     @id @default(uuid()) @db.Uuid
-  taskId    String     @db.Uuid
-  authorId  String     @db.Uuid
-  status    TaskStatus
-  text      String
-  createdAt DateTime   @default(now()) @db.Timestamptz(3)
-  task      Task       @relation(fields: [taskId], references: [id])
-  author    User       @relation(fields: [authorId], references: [id])
-  files     Asset[]
+  id          String     @id @default(uuid()) @db.Uuid
+  taskId      String     @db.Uuid
+  authorId    String     @db.Uuid
+  status      TaskStatus
+  text        String
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  task        Task       @relation(fields: [taskId], references: [id])
+  author      User       @relation(fields: [authorId], references: [id])
+  files       Asset[]
+  sharedFiles Asset[]    @relation("GroupAttachments")
 
   @@index([taskId, createdAt])
 }
 
 model Asset {
-  id        String    @id @default(uuid()) @db.Uuid
-  ownerId   String    @db.Uuid
-  name      String
-  mime      String
-  size      Int
-  backend   String
-  entryId   String?   @db.Uuid
-  lessonId  String?   @db.Uuid
-  createdAt DateTime  @default(now()) @db.Timestamptz(3)
-  owner     User      @relation(fields: [ownerId], references: [id])
-  entry     Entry?    @relation(fields: [entryId], references: [id])
-  lesson    Lesson?   @relation(fields: [lessonId], references: [id])
-  material  Material?
+  id            String    @id @default(uuid()) @db.Uuid
+  ownerId       String    @db.Uuid
+  name          String
+  mime          String
+  size          Int
+  backend       String
+  entryId       String?   @db.Uuid
+  lessonId      String?   @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  owner         User      @relation(fields: [ownerId], references: [id])
+  entry         Entry?    @relation(fields: [entryId], references: [id])
+  lesson        Lesson?   @relation(fields: [lessonId], references: [id])
+  material      Material?
+  sharedEntries Entry[]   @relation("GroupAttachments")
 
   @@index([ownerId])
   @@index([entryId])

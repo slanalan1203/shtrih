@@ -1,0 +1,309 @@
+:root {
+  color-scheme: light;
+  --ink: #131912;
+  --muted: #616962;
+  --quiet: #636c65;
+  --strong-ink: #18241d;
+  --label: #344239;
+  --secondary-ink: #56645d;
+  --tool-ink: #27352e;
+  --accent: #19513b;
+  --accent-deep: #0e3c2a;
+  --on-accent: #fff;
+  --solid: #1b4533;
+  --primary-new: #18241d;
+  --brand: #1f603f;
+  --graph: #2a694e;
+  --underline: #3e895d;
+  --canvas: #f6f7f4;
+  --page-top: #fff;
+  --surface: #fff;
+  --raised: #fff;
+  --field-bg: #fff;
+  --hover: #f1f3ef;
+  --hover-strong: #e9ece7;
+  --pale: #eef2ee;
+  --neutral-bg: #edf1ec;
+  --subtle: #f2f4f0;
+  --recessed: #f7f8f6;
+  --line: #e4e6e2;
+  --divider: #e9ece7;
+  --field-line: #dfe4de;
+  --edge-color: #c8d1c9;
+  --switch-track: #c8d1c9;
+  --focus: #255e3d99;
+  --halo: #19513b17;
+  --shadow: 0 2px 3px #16201503, 0 6px 12px #111f2402;
+  --scrim: #12192e55;
+  --success: #067557;
+  --success-bg: #def7ef;
+  --warning-ink: #92580e;
+  --warning-bg: #fff4db;
+  --warning-line: #faebbb;
+  --revision-ink: #ae482a;
+  --revision-bg: #ffebe6;
+  --danger: #c5394b;
+  --danger-deep: #a62339;
+  --danger-bg: #fff1f2;
+  --paper: #fcfdfb;
+  --bubble-bg: #fff;
+  --editor-bg: #ffffffef;
+  --drop-bg: #edf3edb0;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #f2f5ef;
+  --muted: #aebbb3;
+  --quiet: #a2afa7;
+  --strong-ink: var(--ink);
+  --label: #d9e3dc;
+  --secondary-ink: #bac6be;
+  --tool-ink: #e1ece5;
+  --accent: #90dfae;
+  --accent-deep: #bcf4cb;
+  --on-accent: #0e271a;
+  --solid: var(--accent);
+  --primary-new: var(--accent);
+  --brand: var(--accent);
+  --graph: #7cce9b;
+  --underline: #75c893;
+  --canvas: #111513;
+  --page-top: #151a18;
+  --surface: #1b211e;
+  --raised: #212925;
+  --field-bg: #151b18;
+  --hover: #2b3530;
+  --hover-strong: #304438;
+  --pale: #253e30;
+  --neutral-bg: #2a3730;
+  --subtle: #242e29;
+  --recessed: #181e1b;
+  --line: #323b35;
+  --divider: #303a34;
+  --field-line: #49564e;
+  --edge-color: #49594f;
+  --switch-track: #526159;
+  --focus: #90dfae;
+  --halo: #90dfae26;
+  --shadow: 0 2px 8px #00000014;
+  --scrim: #0307059e;
+  --success: #8be7bf;
+  --success-bg: #163d32;
+  --warning-ink: #ffda91;
+  --warning-bg: #45351e;
+  --warning-line: #775631;
+  --revision-ink: #ffb18e;
+  --revision-bg: #472d22;
+  --danger: #ff9ba5;
+  --danger-deep: #ff9da5;
+  --danger-bg: #48262d;
+  --paper: #141917;
+  --bubble-bg: #242c28;
+  --editor-bg: #1b211efa;
+  --drop-bg: #1b2f24c9;
+}
+
+/* The app bar is compact even on a phone. Keep the three-way control
+   in the profile and device settings, outside the drawing surface. */
+.auth-main > .theme-button {
+  position: absolute;
+  top: 24px;
+  right: 34px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  height: 42px;
+  width: 42px;
+  border-radius: 50%;
+}
+.theme-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.theme-paper {
+  display: none;
+}
+:root[data-theme='dark'] .theme-paper {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 5px 1px;
+}
+.theme-picker > span {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--label);
+}
+.theme-picker > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.65fr;
+  border-radius: 14px;
+  background: var(--recessed);
+  border: 1px solid var(--line);
+  gap: 3px;
+  padding: 4px;
+}
+.theme-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 3px;
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 1.25;
+  min-height: 38px;
+  border-radius: 10px;
+  color: var(--secondary-ink);
+}
+.theme-picker button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.theme-picker button[aria-pressed='true'] {
+  background: var(--solid);
+  color: var(--on-accent);
+}
+.modal > .theme-picker {
+  margin-top: 20px;
+}
+@media (min-width: 969px) and (max-width: 1070px) {
+  .main-nav button {
+    padding-inline: 8px;
+  }
+  .top-actions .account-link {
+    margin-left: 1px;
+  }
+}
+@media (max-width: 800px) {
+  .auth-main > .theme-button {
+    right: 22px;
+  }
+}
+@media (max-width: 460px) {
+  .theme-picker button {
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    min-height: 56px;
+  }
+}
+@media (max-width: 355px) {
+  .top-actions .btn-icon {
+    width: 34px;
+  }
+  .top-inner .brand {
+    gap: 3px;
+    font-size: 20px;
+  }
+}
+
+:root[data-theme='dark'] .classroom {
+  --hairline: 1px solid #ffffff20;
+  --shadow-board: 0 4px 16px #020a0529, 0 1px 3px #00000025;
+}
+:root[data-theme='dark'] .call-controls {
+  background: #232e29;
+  border-color: #ffffff21;
+}
+:root[data-theme='dark'] .week-strip [aria-current='date'].marked i {
+  background: var(--on-accent);
+}
+:root[data-theme='dark'] .next-card,
+:root[data-theme='dark'] .auth-art {
+  background: radial-gradient(ellipse at 68% 32%, #24513f, #11382b 97%);
+  box-shadow: inset 0 0 0 1px #8fe6ae21;
+}
+:root[data-theme='dark'] .modal {
+  box-shadow:
+    0 22px 75px #0006,
+    inset 0 0 0 1px var(--line);
+}
+:root[data-theme='dark'] .avatar {
+  background: #e2e8e2;
+  border-color: #d3ddd4;
+}
+:root[data-theme='dark'] .main-col > .next-card + .agenda .highlight .row-marker {
+  box-shadow: 0 0 0 5px #90dfae1a;
+}
+:root[data-theme='dark'] .peer-cursor {
+  filter: drop-shadow(0 1px 2px #0008);
+}
+:root[data-theme='dark'] .peer-cursor span {
+  box-shadow: inset 0 0 0 1px #ffffff36;
+}
+:root[data-theme='dark'] .mode-choices button[aria-pressed='true'] .mode-symbol {
+  background: var(--solid);
+  color: var(--on-accent);
+}
+
+/* Presentation only. SVG attributes keep the original ink, so the white
+   PNG export, history, images and other participants' boards are unchanged. */
+:root[data-theme='dark'] :is(.board-tools, .board-palette),
+:root[data-theme='dark']:not([data-white-paper]) .board-wrap:not(.legacy-ink) {
+  --pen-212943: #eff4f1;
+  --pen-4659ed: #8da7ff;
+  --pen-009e86: #40d7b1;
+  --pen-f06b39: #ff955d;
+  --pen-da407f: #ff80ac;
+  --pen-9256d9: #c093ff;
+}
+:root[data-theme='dark'] .board-wrap.legacy-ink,
+:root[data-theme='dark'][data-white-paper] .board-wrap {
+  --editor-bg: #ffffffef;
+  & .board-surface {
+    background: #fcfdfb;
+    --accent: #19513b;
+  }
+}
+:root[data-theme='dark']:not([data-white-paper]) .board-wrap:not(.legacy-ink) .board-surface {
+  & #dot-grid circle {
+    fill: #343e38;
+  }
+  & [stroke='#212943'] {
+    stroke: var(--pen-212943);
+  }
+  & [fill='#212943'] {
+    fill: var(--pen-212943);
+  }
+  & [stroke='#4659ed'] {
+    stroke: var(--pen-4659ed);
+  }
+  & [fill='#4659ed'] {
+    fill: var(--pen-4659ed);
+  }
+  & [stroke='#009e86'] {
+    stroke: var(--pen-009e86);
+  }
+  & [fill='#009e86'] {
+    fill: var(--pen-009e86);
+  }
+  & [stroke='#f06b39'] {
+    stroke: var(--pen-f06b39);
+  }
+  & [fill='#f06b39'] {
+    fill: var(--pen-f06b39);
+  }
+  & [stroke='#da407f'] {
+    stroke: var(--pen-da407f);
+  }
+  & [fill='#da407f'] {
+    fill: var(--pen-da407f);
+  }
+  & [stroke='#9256d9'] {
+    stroke: var(--pen-9256d9);
+  }
+  & [fill='#9256d9'] {
+    fill: var(--pen-9256d9);
+  }
+  & [stroke='#4659ed'][stroke-dasharray] {
+    stroke: #a4baff;
+  }
+}
+:root[data-theme='dark'] .board-palette .ink-swatch {
+  color: var(--on-accent);
+}

@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { db, type Tx } from './database';
 import { accessible, requireThat, invalidTime } from './errors';
 import { actor, id, cleanText, publicPerson } from './security';
-import { lockLesson, teacher, teaching, people, withUser } from './access';
+import { Prisma } from '../generated/prisma/client';
+import { groupIds, groupRef, resolveClass, classPairs, enrolled, classList, showLesson } from './groups';
+import { lockLesson, teacher, lessonFor } from './access';
 import { phase } from '../lib/lesson-time';
 import { localSchedule, overlaps } from '../lib/time';
 import type { Events } from './events';
@@ -14,21 +16,38 @@ const plan = z.object({
   startsAt: z.string().max(20),
   duration: z.number().int().min(10).max(300),
 });
-const create = plan.extend({ pairId: id, count: z.number().int().min(1).max(26).default(1) });
+const create = plan
+  .extend({
+    pairId: id.optional(),
+    pairIds: groupIds.optional(),
+    group: groupRef.optional(),
+    count: z.number().int().min(1).max(26).default(1),
+  })
+  .refine((v) => [v.pairId, v.pairIds, v.group].filter(Boolean).length === 1);
 const change = z.discriminatedUnion('action', [
   plan.extend({ action: z.literal('move') }),
   z.object({ action: z.literal('cancel') }),
   z.object({ action: z.literal('start') }),
   z.object({ action: z.literal('finish') }),
 ]);
-type Link = { teacherId: string; studentId: string };
-async function ensureSlot(tx: Tx, pair: Link, dates: Date[], duration: number, except?: string) {
-  const { teacherId, studentId } = pair;
-  // Lock both calendars in the same order, including across different pairs.
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${teacherId}::uuid,${studentId}::uuid) ORDER BY id FOR UPDATE`;
+async function ensureSlot(
+  tx: Tx,
+  teacherId: string,
+  studentIds: string[],
+  dates: Date[],
+  duration: number,
+  except?: string,
+) {
+  // Lock every calendar in a canonical order, including pupils shared across teachers.
+  const ids = [teacherId, ...studentIds];
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${Prisma.join(ids.map((user) => Prisma.sql`${user}::uuid`))}) ORDER BY id FOR UPDATE`;
   const existing = await tx.lesson.findMany({
     where: {
-      pair: { OR: [{ teacherId }, { studentId }] },
+      OR: [
+        { pair: { teacherId } },
+        { pair: { studentId: { in: studentIds } } },
+        { guests: { some: { pair: { studentId: { in: studentIds } } } } },
+      ],
       status: { in: ['PLANNED', 'LIVE'] },
       startsAt: {
         gt: new Date(dates[0].getTime() - 300 * 60000),
@@ -50,31 +69,48 @@ export function lessonRouter(events: Events) {
   r.post('/lessons', async (req, res) => {
     const me = actor(res);
     const input = create.parse(req.body);
-    const pair = await teaching(db, me, input.pairId);
+    teacher(me);
     const dates = localSchedule(input.startsAt, me.timezone, input.count);
     requireThat(dates, 400, invalidTime);
     const seriesId = dates.length > 1 ? randomUUID() : null;
-    const lessons = await db.$transaction(async (tx) => {
-      await ensureSlot(tx, pair, dates, input.duration);
+    const { lessons, students } = await db.$transaction(async (tx) => {
+      const group = input.group ? await resolveClass(tx, me.id, input.group) : null;
+      const pairs = await classPairs(tx, me.id, group?.pairIds ?? input.pairIds ?? [input.pairId!]);
+      const students = pairs.map((p) => p.studentId);
+      await ensureSlot(tx, me.id, students, dates, input.duration);
       const rows = dates.map((startsAt) => ({
         id: randomUUID(),
-        pairId: pair.id,
+        pairId: pairs[0].id,
+        groupName: group?.name ?? null,
         title: input.title,
         duration: input.duration,
         startsAt,
         seriesId,
       }));
       await tx.lesson.createMany({ data: rows });
-      await tx.notice.create({
-        data: {
-          userId: pair.studentId,
-          text: (seriesId ? 'Новая серия занятий «' : 'Новое занятие «') + input.title + '»',
+      if (pairs.length > 1)
+        await tx.lessonGuest.createMany({
+          data: rows.flatMap((row) =>
+            pairs.slice(1).map((p, position) => ({ lessonId: row.id, pairId: p.id, position })),
+          ),
+        });
+      await tx.notice.createMany({
+        data: students.map((userId) => ({
+          userId,
+          text:
+            (seriesId
+              ? 'Новая серия занятий «'
+              : pairs.length > 1
+                ? 'Новое групповое занятие «'
+                : 'Новое занятие «') +
+            input.title +
+            '»',
           target: '/schedule/' + rows[0].id,
-        },
+        })),
       });
-      return rows;
+      return { lessons: rows, students };
     });
-    events.refresh(people(pair));
+    events.refresh([me.id, ...students]);
     res.json(lessons);
   });
   r.patch('/lessons/:id', async (req, res) => {
@@ -94,6 +130,11 @@ export function lessonRouter(events: Events) {
       const planned = lesson.status === 'PLANNED' || time === 'future';
       // Older clients also send start on a preparation visit. It must be a no-op.
       if (input.action === 'start' && (lesson.status === 'LIVE' || time !== 'current')) return null;
+      const guests = await tx.lessonGuest.findMany({
+        where: { lessonId },
+        select: { pair: { select: { studentId: true } } },
+      });
+      const students = enrolled({ pair: lesson.pair, guests }).map((p) => p.studentId);
       let update;
       let text: string;
       switch (input.action) {
@@ -101,7 +142,7 @@ export function lessonRouter(events: Events) {
           requireThat(planned, 409, 'Можно перенести только запланированный урок.');
           const dates = localSchedule(input.startsAt, me.timezone);
           requireThat(dates, 400, invalidTime);
-          await ensureSlot(tx, lesson.pair, dates, input.duration, lesson.id);
+          await ensureSlot(tx, me.id, students, dates, input.duration, lesson.id);
           update = {
             status: 'PLANNED' as const,
             startsAt: dates[0],
@@ -126,20 +167,20 @@ export function lessonRouter(events: Events) {
           break;
       }
       const updated = await tx.lesson.update({ where: { id: lesson.id }, data: update });
-      await tx.notice.create({
-        data: {
-          userId: lesson.pair.studentId,
+      await tx.notice.createMany({
+        data: students.map((userId) => ({
+          userId,
           text: text + ' «' + updated.title + '»',
           target: updated.status === 'DONE' ? '/room/' + updated.id : '/schedule/' + updated.id,
-        },
+        })),
       });
-      return { lesson: updated, pair: lesson.pair };
+      return { lesson: updated, students };
     });
     if (!result) {
       res.json({ id: lessonId, started: false });
       return;
     }
-    events.refresh(people(result.pair));
+    events.refresh([me.id, ...result.students]);
     events.status(lessonId, result.lesson.status);
     res.json({ id: lessonId, status: result.lesson.status });
   });
@@ -147,9 +188,10 @@ export function lessonRouter(events: Events) {
     const me = actor(res);
     const result = accessible(
       await db.lesson.findFirst({
-        where: { id: id.parse(req.params.id), pair: withUser(me.id), status: { not: 'CANCELLED' } },
+        where: { id: id.parse(req.params.id), ...lessonFor(me.id), status: { not: 'CANCELLED' } },
         include: {
-          pair: { select: { teacher: { select: publicPerson }, student: { select: publicPerson } } },
+          ...classList,
+          pair: { select: { ...classList.pair.select, teacher: { select: publicPerson } } },
           messages: {
             select: { id: true, authorId: true, text: true, createdAt: true },
             orderBy: { createdAt: 'asc' },
@@ -157,7 +199,9 @@ export function lessonRouter(events: Events) {
         },
       }),
     );
-    const { messages, pair, ...lesson } = result;
+    const { messages, ...row } = result;
+    const lesson = showLesson(row, me);
+    const { pair } = row;
     res.json({ lesson, messages, peer: me.role === 'TEACHER' ? pair.student : pair.teacher });
   });
   return r;

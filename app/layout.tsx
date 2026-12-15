@@ -10,6 +10,10 @@ import './shell.css';
 import './today.css';
 import './hybrid.css';
 import './call-inputs.css';
+import './groups.css';
+import './theme.css';
+import { themeColors, themeInit } from '@/lib/theme';
+import { ThemeSync } from '@/components/theme';
 
 export const metadata: Metadata = {
   title: 'Штрих — пространство для занятий',
@@ -18,11 +22,21 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: 'Штрих', statusBarStyle: 'default' },
   applicationName: 'Штрих',
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#f6f7f4' };
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: themeColors.light,
+};
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ru">
-      <body>{children}</body>
+    <html lang="ru" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
+      </head>
+      <body>
+        <ThemeSync />
+        {children}
+      </body>
     </html>
   );
 }

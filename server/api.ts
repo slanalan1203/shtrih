@@ -1,3 +1,4 @@
+import { groupRouter } from './groups';
 import { taskRouter } from './tasks';
 import { fileRouter } from './files';
 import { lessonRouter } from './lessons';
@@ -71,6 +72,7 @@ export function createAPI(events: Events) {
   api.use(express.json({ limit: '160kb' }));
   api.use(authRouter(events));
   api.use(workspaceRouter(events));
+  api.use(groupRouter(events));
   api.use(lessonRouter(events));
   api.use(fileRouter(events));
   api.use(taskRouter(events));

@@ -11,8 +11,8 @@ let package = Package(
             name: "Штрих",
             targets: ["Classroom"],
             bundleIdentifier: "space.shtrih.classroom",
-            displayVersion: "1.1",
-            bundleVersion: "2",
+            displayVersion: "1.2",
+            bundleVersion: "3",
             appIcon: .placeholder(icon: .pencil),
             accentColor: .presetColor(.green),
             supportedDeviceFamilies: [.pad],
@@ -22,7 +22,7 @@ let package = Package(
             ],
             capabilities: [
                 .camera(purposeString: "Камера нужна, чтобы собеседник видел вас на уроке."),
-                .microphone(purposeString: "Микрофон передаёт ваш голос второму участнику занятия."),
+                .microphone(purposeString: "Микрофон передаёт ваш голос участникам занятия."),
                 .localNetwork(
                     purposeString: "Для подключения к вашему Mac по адресу из окна «Подключить iPad».",
                     bonjourServiceTypes: []

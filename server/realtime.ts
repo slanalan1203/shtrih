@@ -6,10 +6,12 @@ import { command, cursor, point } from '../lib/board';
 import type { ClientEvents, ServerEvents, Ack, Snapshot, DeviceMode } from '../lib/wire';
 import type { Me } from '../lib/types';
 import { db } from './database';
-import { lockLesson, withUser } from './access';
+import { links, enrolled } from './groups';
+import { lockLesson, lessonFor } from './access';
 import { id, isTrusted, session, cleanText, throttle } from './security';
 import { accessible, Problem, requireThat } from './errors';
-import { mediaConfig, revokeTurnRoom, revokeTurnSocket } from './local-turn';
+import { Calls } from './calls';
+import { revokeTurnRoom, revokeTurnSocket } from './local-turn';
 import { retryBoardWrite, saveBoard } from './board';
 import type { Events } from './events';
 
@@ -31,20 +33,17 @@ const signalSchema = z.object({
     .optional(),
   media: z.object({ mic: z.boolean(), camera: z.boolean(), screen: z.boolean() }).optional(),
 });
-type Context = {
+export type Context = {
   me: Me;
   hash: string;
   expires: number;
   room?: string;
   device?: DeviceMode;
   tab?: string;
-  ready?: boolean;
   closed?: boolean;
-  call?: string;
 };
 const userRoom = (id: string) => 'user:' + id;
 const room = (id: string) => 'room:' + id;
-const mediaRoom = (id: string) => 'media:' + id;
 const personal = (roomId: string, userId: string) => 'devices:' + roomId + ':' + userId;
 const serialMessage = (m: { id: string; text: string; authorId: string; createdAt: Date }) => ({
   id: m.id,
@@ -69,6 +68,7 @@ export function startRealtime(server: HttpServer) {
     maxHttpBufferSize: 192 * 1024,
     allowRequest: (req, done) => done(null, isTrusted(req.headers.origin, req.headers.host)),
   });
+  const calls = new Calls();
   const events: Events = {
     callRooms(userId) {
       const connected = new Set<string>();
@@ -91,13 +91,14 @@ export function startRealtime(server: HttpServer) {
       io.in('sid:' + hash).disconnectSockets(true);
     },
     status(lessonId, status) {
-      if (status === 'DONE' || status === 'CANCELLED') revokeTurnRoom(lessonId);
+      if (status === 'DONE' || status === 'CANCELLED') {
+        calls.finish(lessonId);
+        revokeTurnRoom(lessonId);
+      }
       for (const s of io.of('/').sockets.values()) {
         if (s.data.room !== lessonId) continue;
         if (status === 'DONE' || status === 'CANCELLED') {
           s.data.closed = true;
-          s.data.ready = false;
-          s.data.call = undefined;
         }
         s.emit('status', status);
       }
@@ -142,8 +143,8 @@ export function startRealtime(server: HttpServer) {
       clearTimeout(timer);
       revokeTurnSocket(socket.id);
       if (!ctx.room || ctx.closed || !ctx.device) return;
-      if (ctx.device === 'call') socket.to(mediaRoom(ctx.room)).emit('left');
-      socket.to(room(ctx.room)).except(userRoom(userId)).emit('cursor', null, ctx.device, pen);
+      calls.remove(socket.id);
+      socket.to(room(ctx.room)).except(userRoom(userId)).emit('cursor', null, ctx.device, pen, userId);
       const others = socket.to(personal(ctx.room, userId));
       others.emit('cursor', null, 'own', pen);
       const roles = new Set(otherDevices(ctx.room).map((s) => s.data.device));
@@ -159,7 +160,7 @@ export function startRealtime(server: HttpServer) {
         const lessonId = typeof entry === 'string' ? entry : entry.id;
         const l = accessible(
           await db.lesson.findFirst({
-            where: { id: lessonId, pair: withUser(userId), status: { not: 'CANCELLED' } },
+            where: { id: lessonId, ...lessonFor(userId), status: { not: 'CANCELLED' } },
           }),
         );
         if (!socket.connected) return;
@@ -186,17 +187,13 @@ export function startRealtime(server: HttpServer) {
           }
         }
         ctx.room = lessonId;
-        await socket.join([
-          room(lessonId),
-          mine,
-          ...(ctx.device === 'call' ? [mediaRoom(lessonId)] : []),
-        ]);
+        await socket.join([room(lessonId), mine]);
         const latest = accessible(
           await db.lesson.findFirst({
             where: { id: lessonId, status: { not: 'CANCELLED' } },
             select: {
               status: true,
-              pair: { select: { teacherId: true, studentId: true } },
+              ...links,
               board: { select: { state: true } },
               messages: { orderBy: { createdAt: 'asc' } },
             },
@@ -217,9 +214,12 @@ export function startRealtime(server: HttpServer) {
         if (!socket.connected) return;
         if (paired) socket.to(mine).emit('paired', true);
         if (ctx.device === 'call' && !ctx.closed) {
+          calls.add(socket, lessonId, !!latest.guests.length);
           const refreshPresence = () =>
             events.refresh(
-              ctx.me.role === 'TEACHER' ? [latest.pair.teacherId, latest.pair.studentId] : [userId],
+              ctx.me.role === 'TEACHER'
+                ? [latest.pair.teacherId, ...enrolled(latest).map((p) => p.studentId)]
+                : [userId],
             );
           socket.once('disconnect', refreshPresence);
           refreshPresence();
@@ -230,43 +230,31 @@ export function startRealtime(server: HttpServer) {
         socket.disconnect(true);
       }
     });
-    socket.on('ready', () => {
-      const lessonId = writable();
-      if (!lessonId || ctx.device !== 'call') return;
+    socket.on('ready', (retry) => {
+      if (!writable() || ctx.device !== 'call') return;
       try {
         throttle('ready:' + socket.id, 30);
+        calls.ready(socket.id, retry);
       } catch {
         return;
       }
-      ctx.ready = true;
-      for (const s of io.of('/').sockets.values()) {
-        if (
-          s.data.room === lessonId &&
-          s.data.device === 'call' &&
-          s.data.ready &&
-          !s.data.closed &&
-          s.data.me.id !== userId
-        ) {
-          const call = randomUUID();
-          ctx.call = call;
-          s.data.call = call;
-          // Both participants must avoid the loopback relay when one joins from a separate device.
-          const sameMachine = ![socket, s].some(
-            (p) => p.handshake.headers['x-shtrih-network'] === 'lan',
-          );
-          socket.emit('call', call, mediaConfig(lessonId, userId, socket.id, ctx.expires, sameMachine));
-          s.emit('call', call, mediaConfig(lessonId, s.data.me.id, s.id, s.data.expires, sameMachine));
-          break;
-        }
+    });
+    socket.on('talk', (command, ack) => {
+      if (typeof ack !== 'function') return;
+      try {
+        requireThat(writable() && ctx.device === 'call', 403, 'Нет активного звонка.');
+        throttle('talk:' + socket.id, 120);
+        calls.talk(socket.id, command);
+        ack({ ok: true });
+      } catch (e) {
+        fail(e, ack);
       }
     });
     socket.on('signal', (value) => {
-      const lessonId = writable();
-      if (!lessonId || ctx.device !== 'call' || !ctx.call || ctx.call !== value?.call) return;
+      if (!writable() || ctx.device !== 'call') return;
       try {
-        throttle('signal:' + socket.id, 600);
-        const safe = signalSchema.parse(value);
-        socket.to(mediaRoom(lessonId)).emit('signal', safe);
+        throttle('signal:' + socket.id, 1200);
+        calls.signal(socket.id, signalSchema.parse(value));
       } catch {
         return;
       }
@@ -299,10 +287,10 @@ export function startRealtime(server: HttpServer) {
         const peer = socket.to(room(lessonId)).except(userRoom(userId));
         const otherDevice = socket.to(personal(lessonId, userId));
         if (safe === null || safe.inkId) {
-          peer.emit('cursor', safe, ctx.device, pen);
+          peer.emit('cursor', safe, ctx.device, pen, userId);
           otherDevice.emit('cursor', safe, 'own', pen);
         } else {
-          peer.volatile.emit('cursor', safe, ctx.device, pen);
+          peer.volatile.emit('cursor', safe, ctx.device, pen, userId);
           otherDevice.volatile.emit('cursor', safe.preview ? safe : null, 'own', pen);
         }
       } catch {

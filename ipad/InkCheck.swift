@@ -28,7 +28,7 @@ struct InkCheck {
         precondition(InkLayout.read(body, site: site, page: site.url) == nil)
         for (k,v) in [("screen", [0,618] as Any), ("frame",[20,40,-4,700] as Any), ("view",[0,0,0] as Any),
                       ("holes", [[0,0,100]] as Any), ("version", 2 as Any), ("session", "a" as Any),
-                      ("width",0 as Any), ("color","#050509" as Any), ("revision",-1 as Any)] {
+                      ("width",0 as Any), ("color","#050509" as Any), ("previewColor","red" as Any), ("revision",-1 as Any)] {
             var broken = body
             broken[k] = v
             precondition(decode(broken) == nil, k)
@@ -57,6 +57,14 @@ struct InkCheck {
             return PKStroke(ink: PKInk(.pen), path: PKStrokePath(controlPoints:input,creationDate:now),transform:transform)
         }
         let x1 = stroke([(52,6),(92,46),(132,86)])
+        // A pre-theme web page still works. A light preview on dark paper never
+        // changes the color serialized for a classmate using light paper.
+        precondition(brush.previewColor == brush.color)
+        var dark = body
+        dark["previewColor"] = "#eff4f1"
+        let chalk = InkBrush(decode(dark)!, at: placement)
+        precondition(chalk.previewColor == "#eff4f1")
+        precondition(InkLine(x1, brush: chalk)?.color == "#212943")
         let x2 = stroke([(132,6),(52,86)])
         let dot = stroke([(60,14)])
         let curved = stroke([(50,6),(50,56),(70,75),(130,36)], transform:CGAffineTransform(translationX:2,y:0))

@@ -8,7 +8,8 @@ export type Popup =
   | { type: 'notices' }
   | { type: 'search' }
   | { type: 'profile' }
-  | { type: 'lesson'; id?: string; pairId?: string; date?: string }
+  | { type: 'group'; id?: string }
+  | { type: 'lesson'; id?: string; pairId?: string; date?: string; groupId?: string }
   | { type: 'task'; lessonId?: string; pairId?: string }
   | { type: 'material'; pairId?: string };
 

@@ -17,6 +17,7 @@ import {
   UserRoundPlus,
   Video,
 } from 'lucide-react';
+import { audience, lessonMatches, attends } from '@/lib/groups';
 import type { Lesson, Task } from '@/lib/types';
 import { lessonPath } from '@/lib/lesson-mode';
 import { onAir, phase, upcomingLessons } from '@/lib/lesson-time';
@@ -141,7 +142,7 @@ function NextLesson({ lesson: l, now }: { lesson?: Lesson; now: number }) {
           </button>
         </h2>
         <div className="next-person">
-          <PersonName name={peer.name} marked />
+          <PersonName name={audience(l, peer, teacher)} marked />
           <span className="next-time">
             {humanDay(l.startsAt, zone) !== 'Сегодня' && humanDay(l.startsAt, zone) + ', '}
             {start.toFormat('HH:mm')} – {end.toFormat('HH:mm')}
@@ -367,8 +368,8 @@ export function History() {
     .filter(
       (l) =>
         l.status === 'DONE' &&
-        (!who || l.pairId === who) &&
-        (l.title + ' ' + pair(l.pairId).person.name).toLowerCase().includes(query.toLowerCase().trim()),
+        (!who || attends(l, who)) &&
+        lessonMatches(l, pair(l.pairId).person, query),
     )
     .reverse();
   return (

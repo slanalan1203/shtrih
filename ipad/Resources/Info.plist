@@ -27,7 +27,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Для подключения к вашему Mac при открытии локальной ссылки на урок.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Микрофон передаёт ваш голос собеседнику во время звонка.</string>
+	<string>Микрофон передаёт ваш голос участникам занятия.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

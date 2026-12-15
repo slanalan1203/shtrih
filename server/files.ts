@@ -8,7 +8,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3
 import { dataDir, db, type Tx } from './database';
 import { accessible, Problem, requireThat } from './errors';
 import { actor, cleanText, id, throttle } from './security';
-import { filesSelect, people, teaching, teacher, withUser } from './access';
+import { filesSelect, people, teaching, teacher, withUser, lessonFor } from './access';
 import type { Events } from './events';
 
 const binaryDir = join(dataDir, 'files');
@@ -109,7 +109,12 @@ export async function lockAttachments(tx: Tx, ownerId: string, ids: string[]) {
     >`SELECT id FROM "Asset" WHERE id=${fileId}::uuid AND "ownerId"=${ownerId}::uuid
       AND "entryId" IS NULL AND "lessonId" IS NULL FOR UPDATE`;
     requireThat(
-      valid.length === 1 && !(await tx.material.findUnique({ where: { assetId: fileId } })),
+      valid.length === 1 &&
+        !(await tx.material.findUnique({ where: { assetId: fileId } })) &&
+        !(await tx.asset.findFirst({
+          where: { id: fileId, sharedEntries: { some: {} } },
+          select: { id: true },
+        })),
       403,
       'Файл уже использован или недоступен.',
     );
@@ -137,7 +142,7 @@ export function fileRouter(events: Events) {
         requireThat(mime.startsWith('image/'), 415, 'На доску можно добавить только изображение.');
         accessible(
           await db.lesson.findFirst({
-            where: { id: lesson, pair: withUser(me.id), status: { in: ['PLANNED', 'LIVE'] } },
+            where: { id: lesson, ...lessonFor(me.id), status: { in: ['PLANNED', 'LIVE'] } },
           }),
         );
       }
@@ -169,7 +174,8 @@ export function fileRouter(events: Events) {
             { ownerId: me.id },
             { material: { pair: user } },
             { entry: { task: { pair: user } } },
-            { lesson: { pair: user, status: { not: 'CANCELLED' } } },
+            { sharedEntries: { some: { task: { pair: user } } } },
+            { lesson: { ...lessonFor(me.id), status: { not: 'CANCELLED' } } },
           ],
         },
       }),

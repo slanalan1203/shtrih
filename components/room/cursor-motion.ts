@@ -1,6 +1,6 @@
 import type { Point } from '@/lib/board';
 
-export type Position = Point & { gapMs?: number };
+export type Position = Point & { gapMs?: number; label?: string; tone?: number };
 type Waypoint = Point & { at: number };
 
 // Time is always local to the viewer. Only the interval between samples comes
@@ -8,6 +8,34 @@ type Waypoint = Point & { at: number };
 export class CursorMotion {
   private path: Waypoint[] = [];
   private arrival = 0;
+  private shown?: Point;
+  private lastFrame = 0;
+  private settling = false;
+  get animating() {
+    return this.moving || this.settling;
+  }
+  // Smooth only the remote overlay. No extra buffering on outgoing pen or board events.
+  paint(now: number): Point {
+    const target = this.sample(now);
+    const dt = now - this.lastFrame;
+    this.lastFrame = now;
+    const previous = this.shown;
+    const age = now - this.path[0].at;
+    if (
+      !previous ||
+      dt >= 90 ||
+      (!this.moving && (age >= 44 || Math.hypot(previous.x - target.x, previous.y - target.y) < 0.12))
+    ) {
+      this.settling = false;
+      return (this.shown = { x: target.x, y: target.y });
+    }
+    const a = 1 - Math.exp(-Math.max(0, dt) / 18);
+    this.settling = true;
+    return (this.shown = {
+      x: previous.x + (target.x - previous.x) * a,
+      y: previous.y + (target.y - previous.y) * a,
+    });
+  }
 
   get moving() {
     return this.path.length > 1;
@@ -21,6 +49,8 @@ export class CursorMotion {
     // Don't fly across the screen after tab suspension, leaving the board or
     // jumping to a distant part of a zoomed-in drawing.
     if (!last || reduced || elapsed > 240 || Math.hypot(x - last.x, y - last.y) * scale > 520) {
+      this.shown = undefined;
+      this.settling = false;
       this.path = [{ x, y, at: now }];
       return;
     }
@@ -78,7 +108,14 @@ export class PeerPositions {
   set(key: string, point: Position | null) {
     if (!point && !this.points[key]) return;
     this.points = { ...this.points };
-    if (point) this.points[key] = { x: point.x, y: point.y, gapMs: point.gapMs };
+    if (point)
+      this.points[key] = {
+        x: point.x,
+        y: point.y,
+        gapMs: point.gapMs,
+        label: point.label,
+        tone: point.tone,
+      };
     else delete this.points[key];
     for (const fn of this.listeners) fn();
   }

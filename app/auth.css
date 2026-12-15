@@ -1,6 +1,6 @@
 .auth-page {
   min-height: 100dvh;
-  background: #fff;
+  background: var(--page-top);
   display: grid;
   grid-template-columns: 1fr 1.04fr;
   padding: 20px;
@@ -65,7 +65,7 @@
   padding: 4px;
   border-radius: 13px;
   border: 1px solid var(--line);
-  background: #f1f3ef;
+  background: var(--hover);
 }
 .role-picker button {
   display: flex;
@@ -79,7 +79,7 @@
   border-radius: 10px;
 }
 .role-picker [aria-pressed='true'] {
-  background: white;
+  background: var(--raised);
   box-shadow: 0 2px 6px #1e295315;
   color: var(--accent);
 }
@@ -113,7 +113,7 @@
   font-weight: 550;
   gap: 9px;
   padding: 14px 6px;
-  border: 1px solid #e3e6ee;
+  border: 1px solid var(--field-line);
   border-radius: 12px;
   min-width: 0;
 }
@@ -123,22 +123,22 @@
   color: var(--accent);
 }
 .demo-login.student svg {
-  color: #168663;
+  color: var(--success);
 }
 .demo-login:hover {
-  background: #f1f3ef;
-  border-color: #cdd3ff;
+  background: var(--hover);
+  border-color: var(--accent);
 }
 .demo-login.student:hover {
-  background: #f0fbf7;
-  border-color: #bee9da;
+  background: var(--pale);
+  border-color: var(--accent);
 }
 .invite-note {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   background: var(--pale);
-  color: #18513a;
+  color: var(--accent);
   font-size: 14px;
   padding: 16px;
   border-radius: 14px;

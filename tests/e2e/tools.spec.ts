@@ -112,32 +112,69 @@ test('Инструменты доски, вставка, перемещение,
   }
 });
 
-test('Демонстрация виртуального экрана и возврат к камере', async ({ browser, baseURL }) => {
+test('Демонстрация и камера одновременно · разные кадры, раскрытие и сворачивание на телефоне', async ({
+  browser,
+  baseURL,
+}) => {
   const { t, s, id } = await apiPair(browser, baseURL!);
   try {
     await Promise.all([t, s].map((p) => p.goto('/room/' + id)));
     await Promise.all([t, s].map(checkMedia));
-    const frames = () =>
-      s.evaluate(async () => {
-        let count = 0;
-        const stats = await window.testConnections.at(-1)!.getStats();
-        stats.forEach((r) => {
-          if (r.type === 'inbound-rtp' && r.kind === 'video') count += r.framesDecoded || 0;
-        });
-        return count;
+    const frames = (kind: 'screen' | 'remote') =>
+      s
+        .getByTestId(kind + '-video')
+        .evaluate((v) => (v as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames);
+    const separate = () =>
+      s.evaluate(() => {
+        const camera = document.querySelector<HTMLVideoElement>('[data-testid="remote-video"]')!;
+        const screen = document.querySelector<HTMLVideoElement>('[data-testid="screen-video"]')!;
+        const c = camera.getBoundingClientRect();
+        const p = screen.getBoundingClientRect();
+        const videoId = (el: HTMLVideoElement) => (el.srcObject as MediaStream)?.getVideoTracks()[0]?.id;
+        return (
+          camera.videoWidth > 0 &&
+          screen.videoWidth > 0 &&
+          videoId(camera) !== videoId(screen) &&
+          [c, p].every(
+            (r) =>
+              r.width > 55 &&
+              r.height > 52 &&
+              r.left >= 0 &&
+              r.right <= innerWidth + 1 &&
+              r.top >= 0 &&
+              r.bottom <= innerHeight + 1,
+          ) &&
+          (Math.min(p.right, c.right) <= Math.max(p.left, c.left) ||
+            Math.min(p.bottom, c.bottom) <= Math.max(p.top, c.top))
+        );
       });
     await t.getByLabel('Показать экран', { exact: true }).click();
     await expect(t.getByLabel('Остановить показ')).toBeVisible();
-    await expect(s.locator('.video-tile:not(.is-local)')).toHaveClass(/is-screen/);
-    const n = await frames();
-    await expect.poll(frames).toBeGreaterThan(n + 2);
-    await s.locator('.video-tile:not(.is-local)').getByLabel('Развернуть видео').click();
-    await expect(s.locator('.is-expanded')).toBeVisible();
-    await s.getByLabel('Свернуть видео', { exact: true }).click();
+    await expect(s.locator('.video-tile.is-screen')).toBeVisible();
+    await expect.poll(separate).toBe(true);
+    const camera = await frames('remote'),
+      screen = await frames('screen');
+    await expect.poll(() => frames('remote')).toBeGreaterThan(camera + 2);
+    await expect.poll(() => frames('screen')).toBeGreaterThan(screen + 2);
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [844, 390],
+      [834, 1194],
+      [1280, 780],
+    ]) {
+      await s.setViewportSize({ width, height });
+      await expect.poll(separate, { message: 'Два видео ' + width }).toBe(true);
+      await s.getByLabel('Развернуть демонстрацию').click();
+      await expect(s.locator('.is-expanded.is-screen')).toBeVisible();
+      await expect.poll(separate, { message: 'Развёрнуто ' + width }).toBe(true);
+      await s.getByLabel('Свернуть демонстрацию').click();
+    }
     await t.getByLabel('Остановить показ').click();
-    await expect(s.locator('.video-tile:not(.is-local)')).not.toHaveClass(/is-screen/);
-    const after = await frames();
-    await expect.poll(frames).toBeGreaterThan(after + 2);
+    await expect(s.locator('.video-tile.is-screen')).toHaveCount(0);
+    const after = await frames('remote');
+    await expect.poll(() => frames('remote')).toBeGreaterThan(after + 2);
+    expect(await s.evaluate(() => window.testConnections.length)).toBe(1);
   } finally {
     await closePages(t, s);
   }

@@ -58,7 +58,7 @@ import {
   type Members,
 } from './selection';
 import { PencilSettings, usePencil, usePencilActions } from './pencil';
-import { usePencilKit } from './pencil-kit';
+import { legacyInk, usePencilKit } from './pencil-kit';
 import { useImages } from './use-images';
 import { corners, resizeImage, type Corner } from './image-geometry';
 import { IconButton, cn } from '../ui';
@@ -67,6 +67,8 @@ import { fitView, visibleArea, sharedArea, centerArea } from './viewport';
 import { listenForNavigation } from './navigation';
 import { downloadBoard } from './export';
 import type { Classroom, RoomState } from './session';
+
+const displayInk = (color: string) => 'var(--pen-' + color.slice(1) + ', ' + color + ')';
 
 const tools = [
   ['select', 'Выделить', MousePointer2, 'V'],
@@ -977,7 +979,10 @@ export function Board({
   );
   const grid = 24 * view.scale * Math.max(1, Math.ceil(0.5 / view.scale));
   return (
-    <div className="board-wrap" {...images.handlers}>
+    <div
+      className={cn('board-wrap', !readOnly && pencil.prefs.kit && legacyInk() && 'legacy-ink')}
+      {...images.handlers}
+    >
       <svg
         ref={svg}
         tabIndex={0}
@@ -1103,7 +1108,7 @@ export function Board({
         aria-hidden="true"
         ref={penTip}
         style={{
-          color: tool === 'erase' ? '#d14150' : color,
+          color: tool === 'erase' ? 'var(--danger)' : displayInk(color),
           width: tool === 'erase' ? 25 : Math.max(7, width * view.scale),
         }}
       />
@@ -1118,7 +1123,7 @@ export function Board({
             left: Math.max(8, Math.min(writer.x * view.scale + view.x, svg.current!.clientWidth - 210)),
             top: Math.max(8, Math.min(writer.y * view.scale + view.y, svg.current!.clientHeight - 100)),
             fontSize: Math.min(42, writer.size * view.scale),
-            color: writer.color,
+            color: displayInk(writer.color),
           }}
           onChange={(e) => write({ ...writer, text: e.target.value })}
           onBlur={finishText}
@@ -1272,7 +1277,7 @@ export function Board({
                 setPalette(!palette);
               }}
             >
-              <Palette style={{ color }} />
+              <Palette style={{ color: palette ? 'currentColor' : displayInk(color) }} />
             </IconButton>
             {pencil.available && (
               <IconButton
@@ -1395,9 +1400,10 @@ export function Board({
                 {colors.map((c) => (
                   <button
                     key={c}
+                    className="ink-swatch"
                     aria-label={'Цвет ' + c}
                     aria-pressed={c === color}
-                    style={{ background: c }}
+                    style={{ background: displayInk(c) }}
                     onClick={() => {
                       setColor(c);
                       if (paletteAt && (tool === 'erase' || tool === 'select' || tool === 'pan'))
@@ -1417,7 +1423,7 @@ export function Board({
                     aria-pressed={width === n}
                     onClick={() => setWidth(n)}
                   >
-                    <span style={{ width: n, height: n, background: color }} />
+                    <span style={{ width: n, height: n, background: displayInk(color) }} />
                   </button>
                 ))}
               </div>

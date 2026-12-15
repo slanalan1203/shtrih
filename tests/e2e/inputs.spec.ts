@@ -95,7 +95,14 @@ const sent = (p: Page) =>
   p.evaluate(() =>
     window.testConnections
       .at(-1)!
-      .getSenders()
+      .getTransceivers()
+      .filter(
+        (t, i, all) =>
+          t.receiver.track.kind === 'audio' ||
+          t === all.find((x) => x.receiver.track.kind === 'video') ||
+          !!t.sender.track,
+      )
+      .map((t) => t.sender)
       .map((s) => (s.track ? window.inputLab.tracks.get(s.track) || 'screen' : 'off'))
       .sort(),
   );
@@ -182,14 +189,23 @@ test('Замена камеры во время показа экрана, см�
     await Promise.all([t, s].map((p) => p.goto('/room/' + id)));
     await Promise.all([t, s].map(checkMedia));
     await t.getByLabel('Показать экран', { exact: true }).click();
-    await expect.poll(() => sent(t)).toEqual(['audio-1', 'screen']);
+    await expect.poll(() => sent(t)).toEqual(['audio-1', 'screen', 'video-1']);
+    await expect(s.getByTestId('screen-video')).toBeVisible();
+    await expect(s.getByTestId('remote-video')).toBeVisible();
     await open(t);
     await choose(t, 'Камера').selectOption('video-2');
     await expect.poll(() => active(t)).toEqual(['audio-1', 'video-2']);
-    await expect.poll(() => sent(t)).toEqual(['audio-1', 'screen']);
-    await expect(s.locator('.video-tile:not(.is-local)')).toHaveClass(/is-screen/);
+    await expect.poll(() => sent(t)).toEqual(['audio-1', 'screen', 'video-2']);
+    await expect(s.locator('.video-tile:not(.is-local):not(.is-screen) video')).toBeVisible();
+    await expect
+      .poll(() => s.getByTestId('screen-video').evaluate((v) => (v as HTMLVideoElement).videoWidth))
+      .toBeGreaterThan(10);
+    await expect
+      .poll(() => s.getByTestId('remote-video').evaluate((v) => (v as HTMLVideoElement).videoWidth))
+      .toBeGreaterThan(10);
     await done(t);
     await t.getByLabel('Остановить показ').click();
+    await expect(s.getByTestId('screen-video')).toHaveCount(0);
     await expect.poll(() => sent(t)).toEqual(['audio-1', 'video-2']);
     await t.getByLabel('Выключить камеру').click();
     await open(t);

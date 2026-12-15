@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { requireThat } from './errors';
 import { db } from './database';
 import { actor, id, optionalText, publicPerson } from './security';
-import { teaching, filesSelect, withUser } from './access';
+import { groupView, toGroup, classList, showLesson } from './groups';
+import { teaching, filesSelect, withUser, lessonFor } from './access';
 import type { Events } from './events';
 
 export function workspaceRouter(events: Events) {
@@ -12,7 +13,7 @@ export function workspaceRouter(events: Events) {
     const me = actor(res);
     const teacher = me.role === 'TEACHER';
     const where = withUser(me.id);
-    const [pairs, lessons, tasks, materials, notices] = await db.$transaction(
+    const [pairs, lessons, tasks, materials, notices, groups] = await db.$transaction(
       [
         db.pair.findMany({
           where,
@@ -25,11 +26,18 @@ export function workspaceRouter(events: Events) {
           },
           orderBy: { createdAt: 'desc' },
         }),
-        db.lesson.findMany({ where: { pair: where }, orderBy: { startsAt: 'asc' } }),
+        db.lesson.findMany({
+          where: lessonFor(me.id),
+          include: classList,
+          orderBy: { startsAt: 'asc' },
+        }),
         db.task.findMany({
           where: { pair: where },
           include: {
-            entries: { include: { files: { select: filesSelect } }, orderBy: { createdAt: 'asc' } },
+            entries: {
+              include: { files: { select: filesSelect }, sharedFiles: { select: filesSelect } },
+              orderBy: { createdAt: 'asc' },
+            },
           },
           orderBy: { updatedAt: 'desc' },
         }),
@@ -45,6 +53,11 @@ export function workspaceRouter(events: Events) {
           orderBy: { createdAt: 'desc' },
         }),
         db.notice.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' }, take: 80 }),
+        db.studyGroup.findMany({
+          where: { teacherId: me.id },
+          select: groupView,
+          orderBy: { nameKey: 'asc' },
+        }),
       ],
       { isolationLevel: 'RepeatableRead' },
     );
@@ -59,11 +72,18 @@ export function workspaceRouter(events: Events) {
         ...(teacher ? { notes: p.notes } : {}),
       })),
       lessons: lessons.map((l) => ({
-        ...l,
+        ...showLesson(l, me),
         teacherPresent: present.has(l.id),
         myCallOpen: mine.has(l.id),
       })),
-      tasks,
+      groups: groups.map(toGroup),
+      tasks: tasks.map((t) => ({
+        ...t,
+        entries: t.entries.map(({ sharedFiles, ...entry }) => ({
+          ...entry,
+          files: [...entry.files, ...sharedFiles],
+        })),
+      })),
       materials,
       notices,
     });
