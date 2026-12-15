@@ -8,6 +8,31 @@ const all = Object.entries(lock).filter(([path]) => path);
 const declarations = new Map();
 const noticeBlocks = [];
 const missing = [];
+
+// Keep this list in sync with the browser assets served by server/main.ts.
+function pdfNotices(path, title) {
+  const notices = new Set();
+  for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs', 'pdf.renderer.min.mjs']) {
+    const source = read(join(path, 'legacy/build', name));
+    const header = source.match(/^\/\*\*.*?@licend.*?\*\//s);
+    const core = source.match(
+      /copyright:"([^"]+)",license:"([^"]+\/core-js\/blob\/v([\d.]+)\/LICENSE)"/,
+    );
+    if (!header || !core) throw new Error('Проверьте уведомления PDF.js в ' + name);
+    notices.add(title + ' · legacy/build\n\n' + header[0]);
+    notices.add(title + ' · core-js ' + core[3] + '\n\n' + core[1] + '\n' + core[2]);
+  }
+  for (const folder of ['cmaps', 'iccs', 'standard_fonts', 'wasm']) {
+    const files = readdirSync(join(path, folder))
+      .filter((name) => /^(?:license|notice|copyright|copying)(?:[_.-].*)?$/i.test(name))
+      .sort();
+    if (!files.length) throw new Error('Не найдены уведомления PDF.js в ' + folder);
+    for (const name of files)
+      notices.add(title + ' · ' + folder + '/' + name + '\n\n' + read(join(path, folder, name)).trim());
+  }
+  return notices;
+}
+
 for (const [path, metadata] of all) {
   const integrity = metadata.inBundle
     ? lock[path.slice(0, path.lastIndexOf('/node_modules/'))]?.integrity
@@ -32,6 +57,7 @@ for (const [path, metadata] of all) {
         '\n\n',
       ),
     );
+  if (name === 'pdfjs-dist') noticeBlocks.push(...pdfNotices(path, title));
 }
 const rows = [
   '# Зависимости и лицензии',
@@ -85,6 +111,7 @@ rows.push(
   '- Архив проекта поставляется как исходный код без сторонних исполняемых файлов. Встроенный процесс [PostgreSQL](https://www.postgresql.org/about/licence/) имеет собственную лицензию. Обёртка embedded-postgres объявляет MIT.',
   '- [Sharp](https://sharp.pixelplumbing.com/install/) использует нативные сборки libvips. В lock-файле присутствуют варианты LGPL-3.0-or-later. При передаче готового образа нужно учесть условия именно тех бинарных библиотек, которые он содержит.',
   '- Шрифты Onest и Caveat распространяются по OFL-1.1. У lucide-react в файле LICENSE есть условия ISC и MIT для значков, происходящих из Feather. Оригинальные тексты включены в уведомления.',
+  '- Для PDF.js в уведомления включены лицензии на таблицы CMap, профиль ICC, шрифты Foxit и Liberation Sans, а также модули WebAssembly (JBIG2, OpenJPEG, QCMS и QuickJS). В `standard_fonts/LICENSE_LIBERATION` приведены условия GPL v2 с исключениями. Для встроенного core-js указаны авторы и ссылка на лицензию этой версии.',
   '- Среди транзитивных зависимостей есть EPL-2.0, MPL-2.0 и CC-BY-4.0. Для передачи изменённых библиотек, публичной сборки или Docker-образа нужна отдельная проверка состава, исходных текстов и уведомлений.',
   '- Проверка основана на данных установленных пакетов, она не заменяет юридическую экспертизу. Сведения о компонентах не устанавливают лицензию на авторский код приложения.',
   '',

@@ -198,26 +198,32 @@
     --max-width: 1320px;
   }
 }
+@media (max-width: 1320px) {
+  .main-nav button {
+    padding-inline: clamp(10px, 4vw - 38px, 14px);
+  }
+  .top-inner {
+    gap: 8px;
+  }
+}
 @media (max-width: 1210px) {
   .workspace {
     --gutter: 26px;
   }
   .main-nav button {
-    padding: 0 11px;
-  }
-  .top-inner {
-    gap: 8px;
+    padding: 0 8px;
   }
   .top-actions {
     gap: 1px;
   }
 }
-@media (min-width: 969px) and (max-width: 1060px) {
+@media (min-width: 969px) and (max-width: 1080px) {
   .main-nav {
     gap: 1px;
   }
-  .main-nav button {
-    padding-inline: 8px;
+  .top-inner .main-nav button {
+    padding-inline: clamp(5px, 5vw - 44px, 8px);
+    font-size: 13px;
   }
 }
 @media (max-width: 968px) {

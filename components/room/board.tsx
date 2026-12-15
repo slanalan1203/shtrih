@@ -17,6 +17,11 @@ import {
   Download,
   Hand,
   ImagePlus,
+  BookOpen,
+  FileText,
+  CirclePlus,
+  Pin,
+  PinOff,
   ClipboardPaste,
   Maximize2,
   Minus,
@@ -68,6 +73,8 @@ import {
 import { PencilSettings, usePencil, usePencilActions } from './pencil';
 import { legacyInk, usePencilKit } from './pencil-kit';
 import { useImages } from './use-images';
+import { BoardInsert, type Addition } from './board-insert';
+import { isPinned } from './insert-layout';
 import { planTransform, transformed, type Handle, type Transform } from './transform';
 import { IconButton, cn } from '../ui';
 import { Drawing, DrawingBatch, magnify, world, type View } from './drawing';
@@ -155,6 +162,8 @@ export function Board({
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
+  const pdfInput = useRef<HTMLInputElement>(null);
+  const [addition, setAddition] = useState<(Addition & { canvas: SVGSVGElement }) | null>(null);
   const editor = useRef<EditorHandle>(null);
   const lastTextTap = useRef<{ key: string; time: number; point: Point } | null>(null);
   const [view, applyView] = useState<View>(resume?.view ?? { x: 0, y: 0, scale: 1 });
@@ -204,7 +213,7 @@ export function Board({
     [room],
   );
   const deleteChosen = useCallback(() => {
-    if (!members.size || readOnly) return;
+    if (!members.size || readOnly || [...members.values()].some(({ shape }) => isPinned(shape))) return;
     room.editMany([...members].map(([key, { version }]) => ({ key, version, next: null })));
     select('');
   }, [members, room, readOnly, select]);
@@ -278,6 +287,17 @@ export function Board({
     [liveInk],
   );
   const [error, setError] = useState('');
+  const openAddition = useCallback(
+    (next: Addition) => {
+      setInsertAt(null);
+      setPalette(false);
+      setSettings(false);
+      setShapesOpen(false);
+      setError('');
+      if (svg.current) setAddition({ ...next, canvas: svg.current });
+    },
+    [setSettings],
+  );
   const images = useImages({
     svg,
     view,
@@ -287,6 +307,9 @@ export function Board({
     setUploading,
     setError,
     pasteAt: insertAt ? atPixel(insertAt) : undefined,
+    onPdf(file, point) {
+      openAddition({ mode: 'pdf', file, point });
+    },
     onBlocked(target) {
       setPalette(false);
       setInsertAt(world(target, view));
@@ -314,6 +337,25 @@ export function Board({
     },
   });
   const pickImage = images.pick;
+  function addToBoard(shapes: Shape[], kind: 'pdf' | 'library') {
+    const changes = shapes.map((next) => ({ key: uid(), next }));
+    room.editMany(changes);
+    setTool(kind === 'pdf' ? 'pen' : 'select');
+    choose(
+      kind === 'pdf'
+        ? noSelection
+        : capture(
+            room.read().board,
+            changes.map((c) => c.key),
+          ),
+    );
+  }
+
+  function erase(key: string | null) {
+    if (!key) return;
+    const entry = room.read().board.get(key);
+    if (entry?.value && !isPinned(entry.value)) room.edit(key, null, entry.v);
+  }
   const [exporting, setExporting] = useState(false);
   async function savePNG() {
     if (!svg.current || exporting) return;
@@ -402,11 +444,19 @@ export function Board({
   const isPan = tool === 'pan' || readOnly;
   const items = useMemo(() => {
     const groups: [string, BoardRecord][][] = [];
+    const sheets: [string, BoardRecord][] = [];
     for (const entry of state.board) {
-      if (!entry[1].value) continue;
+      const shape = entry[1].value;
+      if (!shape) continue;
+      if (shape.type === 'image' && shape.pdfPage) {
+        sheets.push(entry);
+        continue;
+      }
       if (!groups.length || groups[groups.length - 1].length === 64) groups.push([]);
       groups[groups.length - 1].push(entry);
     }
+    // Even when reloading or undoing, a PDF remains behind every annotation.
+    if (sheets.length) groups.unshift(sheets);
     return groups;
   }, [state.board]);
   const writerKey = readOnly ? undefined : writer?.key;
@@ -528,6 +578,8 @@ export function Board({
         deleteChosen();
       }
       if (e.code === 'KeyI' && !e.repeat && state.online) pickImage(imageInput.current);
+      if (e.code === 'KeyK' && teacher && !e.repeat && state.online && !drag.current)
+        openAddition({ mode: 'library' });
       const option = tools.find((t) => e.code === 'Key' + t[3]);
       if (option) {
         setTool(option[0]);
@@ -574,6 +626,8 @@ export function Board({
     setTool,
     setSettings,
     pickImage,
+    teacher,
+    openAddition,
     setDraft,
     preservePenStroke,
   ]);
@@ -690,19 +744,19 @@ export function Board({
         return;
       }
       if (tool === 'erase' || erasing) {
-        if (el && !finger && state.board.get(el)?.value) room.edit(el, null, state.board.get(el)?.v);
+        if (!finger) erase(el);
         drag.current = { ...base, kind: 'erase', pendingErase: finger && el ? el : undefined };
         return;
       }
       const original = el ? state.board.get(el)?.value : null;
       if (tool === 'select') {
-        if (!el || !original) {
-          if (!e.shiftKey) select('');
-          drag.current = { ...base, kind: 'marquee', additive: e.shiftKey };
+        if (!el || !original || isPinned(original)) {
+          if (!e.shiftKey || isPinned(members.get(selected)?.shape)) select('');
+          drag.current = { ...base, kind: 'marquee', additive: e.shiftKey, objectId: el ?? undefined };
           return;
         }
         if (e.shiftKey && !corner) {
-          const updated = new Map(members);
+          const updated = new Map(isPinned(members.get(selected)?.shape) ? noSelection : members);
           if (updated.has(el)) updated.delete(el);
           else updated.set(el, { shape: original, version: state.board.get(el)!.v });
           choose(updated);
@@ -818,13 +872,13 @@ export function Board({
       if (d.kind === 'erase') {
         if (d.pendingErase && Math.hypot(p.x - d.start.x, p.y - d.start.y) * view.scale < 6) return;
         if (d.pendingErase) {
-          room.edit(d.pendingErase, null);
+          erase(d.pendingErase);
           d.pendingErase = undefined;
         }
         const target = document.elementFromPoint(e.clientX, e.clientY);
         if (svg.current?.contains(target)) {
           const key = objectAt(target);
-          if (key && room.read().board.get(key)?.value) room.edit(key, null);
+          erase(key);
         }
       }
       if (d.members && d.box) {
@@ -952,13 +1006,19 @@ export function Board({
     if (d.kind === 'marquee') {
       if (!cancel) {
         const box = rectangle(d.start, world(relative(e.clientX, e.clientY), d.view));
-        const matched = capture(state.board, enclosed(state.board, box, d.view.scale));
-        choose(d.additive ? new Map([...members, ...matched]) : matched);
+        if (d.objectId && Math.hypot(box.w, box.h) * d.view.scale < 4) select(d.objectId);
+        else {
+          const matched = capture(state.board, enclosed(state.board, box, d.view.scale));
+          choose(
+            d.additive && !isPinned(members.get(selected)?.shape)
+              ? new Map([...members, ...matched])
+              : matched,
+          );
+        }
       }
       setMarquee(null);
     }
-    if (!cancel && d.pendingErase && state.board.get(d.pendingErase)?.value)
-      room.edit(d.pendingErase, null);
+    if (!cancel && d.pendingErase) erase(d.pendingErase);
     if (d.kind === 'text') {
       setMarquee(null);
       if (!cancel) {
@@ -1020,7 +1080,7 @@ export function Board({
   // can refer to an earlier stroke with the same id. Follow the actual contact
   // through its release, including a release outside the SVG after a transfer.
   const penMode = useEffectEvent(() => {
-    if (readOnly || writer || space.current) return false;
+    if (readOnly || writer || addition || space.current) return false;
     return currentTool.current === 'pen' ? ('ink' as const) : ('tool' as const);
   });
   function route(e: BoardPointer) {
@@ -1052,7 +1112,7 @@ export function Board({
     width,
     pressure: pencil.prefs.pressure,
     hover: pencil.prefs.hover,
-    enabled: pencil.prefs.kit && !readOnly && !state.locked && !writer && tool === 'pen',
+    enabled: pencil.prefs.kit && !readOnly && !state.locked && !writer && !addition && tool === 'pen',
     onTouch: route,
     onBegin() {
       window.clearTimeout(hold.current);
@@ -1152,6 +1212,7 @@ export function Board({
       )),
     [items, draft?.key, writerKey, preview, members, showSelection],
   );
+  const pasteKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ V' : 'Ctrl V';
   const grid = 24 * view.scale * Math.max(1, Math.ceil(0.5 / view.scale));
   return (
     <div
@@ -1166,7 +1227,7 @@ export function Board({
         aria-description={
           readOnly
             ? undefined
-            : 'Вставьте изображение через ⌘V или Ctrl+V, перетащите на доску или нажмите I для выбора файла.'
+            : 'Перетащите PDF или картинку на доску. Для выбора изображения нажмите I, для вставки из буфера — ⌘V или Ctrl+V.'
         }
         data-testid="canvas"
         className={'board-surface tool-' + (isPan ? 'pan' : tool)}
@@ -1267,22 +1328,19 @@ export function Board({
                   </button>
                   <button
                     type="button"
-                    aria-label="Добавить фото здесь"
+                    aria-label="Добавить на доску здесь"
                     disabled={!state.online || !!images.progress}
-                    onClick={() => {
-                      images.pick(imageInput.current, atPixel(insertAt));
-                      setInsertAt(null);
-                    }}
+                    onClick={() => openAddition({ mode: 'menu', point: atPixel(insertAt) })}
                   >
-                    <ImagePlus size={18} />
-                    <span>Фото</span>
+                    <CirclePlus size={18} />
+                    <span>Добавить</span>
                   </button>
                   {selection?.type === 'text' && (
                     <IconButton label="Редактировать текст" onClick={() => startText(selected)}>
                       <Pencil />
                     </IconButton>
                   )}
-                  {members.size > 0 && (
+                  {members.size > 0 && !isPinned(selection) && (
                     <IconButton
                       label="Удалить выделение"
                       className="remove-selection"
@@ -1325,16 +1383,36 @@ export function Board({
                     <span>Изменить</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="remove-selection"
-                  aria-label={members.size === 1 ? 'Удалить объект' : 'Удалить выделенные объекты'}
-                  onClick={deleteChosen}
-                >
-                  <Trash2 size={17} />
-                  <span className="delete-caption">Удалить</span>
-                  {members.size > 1 && <span>{members.size}</span>}
-                </button>
+                {selection?.type === 'image' && selection.pdfPage && (
+                  <button
+                    type="button"
+                    className="toggle-pdf-lock"
+                    aria-label={selection.locked ? 'Открепить страницу' : 'Закрепить страницу'}
+                    onClick={() => {
+                      room.edit(
+                        selected,
+                        { ...selection, locked: !selection.locked },
+                        members.get(selected)?.version,
+                      );
+                      select(selected);
+                    }}
+                  >
+                    {selection.locked ? <PinOff size={17} /> : <Pin size={17} />}
+                    <span>{selection.locked ? 'Открепить' : 'Закрепить'}</span>
+                  </button>
+                )}
+                {!isPinned(selection) && (
+                  <button
+                    type="button"
+                    className="remove-selection"
+                    aria-label={members.size === 1 ? 'Удалить объект' : 'Удалить выделенные объекты'}
+                    onClick={deleteChosen}
+                  >
+                    <Trash2 size={17} />
+                    <span className="delete-caption">Удалить</span>
+                    {members.size > 1 && <span>{members.size}</span>}
+                  </button>
+                )}
                 <IconButton label="Снять выделение" onClick={() => select('')}>
                   <X />
                 </IconButton>
@@ -1381,19 +1459,42 @@ export function Board({
               <Shapes />
             </IconButton>
             <IconButton
-              label="Загрузить изображение"
-              title="Выбрать изображения (I), перетащить или вставить через ⌘V / Ctrl+V"
+              label="Добавить на доску"
+              title={
+                teacher
+                  ? 'Добавить PDF, изображение (I) или задание из библиотеки (K)'
+                  : 'Добавить PDF или изображение (I)'
+              }
               disabled={!!images.progress || !state.online}
-              onClick={() => images.pick(imageInput.current)}
+              onClick={() => openAddition({ mode: 'menu' })}
             >
-              <ImagePlus />
+              <CirclePlus />
             </IconButton>
+            {teacher && (
+              <IconButton
+                className="board-library"
+                label="Библиотека заданий"
+                title="Библиотека заданий (K)"
+                disabled={!!images.progress || !state.online}
+                onClick={() => openAddition({ mode: 'library' })}
+              >
+                <BookOpen />
+              </IconButton>
+            )}
+            <input
+              hidden
+              aria-label="Файл PDF"
+              ref={pdfInput}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={images.fromPicker}
+            />
             <input
               hidden
               aria-label="Файл изображения"
               ref={imageInput}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,.heic,.heif,application/pdf,.pdf"
               multiple
               onChange={images.fromPicker}
             />
@@ -1470,20 +1571,40 @@ export function Board({
             !images.progress &&
             !images.dragging &&
             state.online && (
-              <div className="image-shortcuts" role="group" aria-label="Добавить изображение на доску">
+              <div className="image-shortcuts" role="group" aria-label="Быстрая вставка на доску">
                 <button
                   onClick={() => images.pick(imageInput.current)}
+                  aria-label="Добавить изображение"
                   title="Можно выбрать несколько изображений"
                 >
-                  <ImagePlus size={17} /> Добавить изображение
+                  <ImagePlus size={17} /> <span>Изображение</span>
                 </button>
+                <button
+                  type="button"
+                  aria-label="Добавить PDF"
+                  onClick={() => images.pick(pdfInput.current)}
+                  title="Выбрать страницы PDF"
+                >
+                  <FileText size={17} /> PDF
+                </button>
+                {teacher && (
+                  <button
+                    type="button"
+                    onClick={() => openAddition({ mode: 'library' })}
+                    aria-label="Задания из библиотеки"
+                    title="Библиотека заданий (K)"
+                  >
+                    <BookOpen size={17} /> Задания
+                  </button>
+                )}
                 <i />
                 <button
                   onClick={() => void images.fromClipboard()}
+                  aria-label={'Вставить ' + pasteKeys}
                   title="Вставить изображение или текст из буфера обмена"
                 >
-                  <ClipboardPaste size={16} /> Вставить
-                  <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ V' : 'Ctrl V'}</kbd>
+                  <ClipboardPaste size={16} /> <span>Вставить</span>
+                  <kbd>{pasteKeys}</kbd>
                 </button>
               </div>
             )}
@@ -1493,7 +1614,7 @@ export function Board({
                 <ImagePlus size={24} />
                 <div>
                   <strong>Отпустите на доске</strong>
-                  <span>PNG, JPG, WebP, GIF или HEIC до 10 МБ</span>
+                  <span>PDF до 40 МБ или изображения до 10 МБ</span>
                 </div>
               </div>
             </div>
@@ -1634,6 +1755,27 @@ export function Board({
           <Maximize2 />
         </IconButton>
       </div>
+      {addition && !readOnly && (
+        <BoardInsert
+          addition={addition}
+          svg={addition.canvas}
+          room={room}
+          teacher={teacher}
+          lessonId={lessonId}
+          view={view}
+          close={() => setAddition(null)}
+          jump={setView}
+          insert={addToBoard}
+          setUploading={setUploading}
+          open={(mode) => {
+            const { point } = addition;
+            if (mode === 'library') return openAddition({ mode, point });
+            flushSync(() => setAddition(null));
+            if (mode === 'paste') void images.fromClipboard(point);
+            else images.pick(mode === 'image' ? imageInput.current : pdfInput.current, point);
+          }}
+        />
+      )}
       {state.textDraft && !readOnly && !writer && !error && !images.progress && (
         <div className="room-warning draft-copy" role="status">
           <button type="button" onClick={insertDraft}>

@@ -46,6 +46,7 @@ model User {
   messages     Message[]
   assets       Asset[]
   materials    Material[]
+  exercises    Exercise[]
   entries      Entry[]
   notices      Notice[]
   telegram     TelegramAccount?
@@ -229,24 +230,43 @@ model Entry {
 }
 
 model Asset {
-  id            String    @id @default(uuid()) @db.Uuid
-  ownerId       String    @db.Uuid
-  name          String
-  mime          String
-  size          Int
-  backend       String
-  entryId       String?   @db.Uuid
-  lessonId      String?   @db.Uuid
-  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
-  owner         User      @relation(fields: [ownerId], references: [id])
-  entry         Entry?    @relation(fields: [entryId], references: [id])
-  lesson        Lesson?   @relation(fields: [lessonId], references: [id])
-  material      Material?
-  sharedEntries Entry[]   @relation("GroupAttachments")
+  id               String    @id @default(uuid()) @db.Uuid
+  ownerId          String    @db.Uuid
+  name             String
+  mime             String
+  size             Int
+  backend          String
+  entryId          String?   @db.Uuid
+  lessonId         String?   @db.Uuid
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  owner            User      @relation(fields: [ownerId], references: [id])
+  entry            Entry?    @relation(fields: [entryId], references: [id])
+  lesson           Lesson?   @relation(fields: [lessonId], references: [id])
+  material         Material?
+  // Keep the original private even when its exercise is updated or removed.
+  exerciseOriginal Boolean   @default(false)
+  exercise         Exercise?
+  sharedEntries    Entry[]   @relation("GroupAttachments")
 
   @@index([ownerId])
   @@index([entryId])
   @@index([lessonId])
+}
+
+model Exercise {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @db.Uuid
+  topic     String
+  title     String
+  text      String   @default("")
+  assetId   String?  @unique @db.Uuid
+  pdfPage   Int?
+  version   Int      @default(1)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  asset     Asset?   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId, updatedAt])
 }
 
 model Material {

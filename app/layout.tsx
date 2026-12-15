@@ -16,6 +16,9 @@ import './theme.css';
 import './quick.css';
 import './income.css';
 import './rates.css';
+import './exercises.css';
+import './pdf-picker.css';
+import './board-insert.css';
 import { themeColors, themeInit } from '@/lib/theme';
 import { ThemeSync } from '@/components/theme';
 

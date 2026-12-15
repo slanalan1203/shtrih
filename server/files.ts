@@ -107,7 +107,7 @@ export async function lockAttachments(tx: Tx, ownerId: string, ids: string[]) {
     const valid = await tx.$queryRaw<
       { id: string }[]
     >`SELECT id FROM "Asset" WHERE id=${fileId}::uuid AND "ownerId"=${ownerId}::uuid
-      AND "entryId" IS NULL AND "lessonId" IS NULL FOR UPDATE`;
+      AND "entryId" IS NULL AND "lessonId" IS NULL AND NOT "exerciseOriginal" FOR UPDATE`;
     requireThat(
       valid.length === 1 &&
         !(await tx.material.findUnique({ where: { assetId: fileId } })) &&
@@ -172,17 +172,22 @@ export function fileRouter(events: Events) {
           id: id.parse(req.params.id),
           OR: [
             { ownerId: me.id },
-            { material: { pair: user } },
-            { entry: { task: { pair: user } } },
-            { sharedEntries: { some: { task: { pair: user } } } },
-            { lesson: { ...lessonFor(me.id), status: { not: 'CANCELLED' } } },
+            {
+              exerciseOriginal: false,
+              OR: [
+                { material: { pair: user } },
+                { entry: { task: { pair: user } } },
+                { sharedEntries: { some: { task: { pair: user } } } },
+                { lesson: { ...lessonFor(me.id), status: { not: 'CANCELLED' } } },
+              ],
+            },
           ],
         },
       }),
     );
     const data = await load(found);
     requireThat(data.length === found.size, 500, 'Ошибка чтения файла.');
-    const inline = found.mime.startsWith('image/') && !!found.lessonId;
+    const inline = found.mime.startsWith('image/') && (!!found.lessonId || found.exerciseOriginal);
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Type', found.mime);

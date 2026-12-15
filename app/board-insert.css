@@ -1,0 +1,103 @@
+/* Compact toolbars still offer the library in the add menu. */
+@media (max-width: 739px), (max-height: 768px) {
+  .board-tools .board-library {
+    display: none;
+  }
+}
+.board-insert {
+  display: grid;
+  gap: 5px;
+}
+.board-insert button {
+  display: grid;
+  grid-template-columns: 38px 1fr 18px;
+  align-items: center;
+  text-align: left;
+  font-weight: 580;
+  color: var(--ink);
+  padding: 12px;
+  gap: 12px;
+  border-radius: 16px;
+}
+.board-insert button:hover,
+.board-insert button:focus-visible {
+  background: var(--pale);
+}
+.board-insert button > svg:first-child {
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  border-radius: 13px;
+  background: var(--pale);
+  color: var(--accent-deep);
+}
+.board-insert button:hover > svg:first-child {
+  background: var(--surface);
+}
+.board-insert small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 430;
+  line-height: 1.4;
+}
+.board-insert button > svg:last-child {
+  color: var(--muted);
+}
+.board-sheets {
+  padding: 16px 12px 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.board-sheets p {
+  margin-bottom: 10px;
+  font-weight: 550;
+  font-size: 14px;
+}
+.board-sheets > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.board-sheets button {
+  border-radius: 12px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  color: var(--accent-deep);
+  border: 1px solid var(--line);
+}
+.board-sheets button:hover {
+  background: var(--pale);
+}
+:root[data-theme='dark']:not([data-white-paper])
+  .board-wrap:not(.legacy-ink)
+  .board-surface
+  image[data-pdf-page] {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+@media (max-width: 640px) {
+  .board-wrap .image-shortcuts button > span,
+  .board-wrap .image-shortcuts kbd {
+    display: none;
+  }
+  .board-wrap .image-shortcuts button {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+  }
+}
+@media (max-width: 410px) {
+  .board-insert button {
+    padding: 10px 4px;
+    gap: 9px;
+    font-size: 15px;
+  }
+  .board-insert small {
+    font-size: 12px;
+  }
+  .board-context .toggle-pdf-lock ~ .remove-selection span {
+    display: none;
+  }
+}

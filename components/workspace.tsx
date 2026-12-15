@@ -34,6 +34,7 @@ import { Space, go, useSpace, useRoute, type Popup, type NoteDraft } from './con
 import { Avatar, Button, cn, Empty, IconButton, Loading, Mark } from './ui';
 import { Home, History, Progress } from './dashboard';
 import { Income } from './income';
+import { Exercises } from './exercises';
 import { RateSettings } from './rates';
 import { QuickLesson } from './quick-lesson';
 import { GroupForm } from './groups';
@@ -46,6 +47,7 @@ const nav = [
   ['schedule', 'Расписание', CalendarDays],
   ['students', 'Ученики', UsersRound],
   ['homework', 'Домашние задания', NotebookPen],
+  ['library', 'Библиотека', LibraryBig],
   ['materials', 'Материалы', FolderOpen],
   ['history', 'История занятий', Clock3],
   ['income', 'Доход', Wallet],
@@ -282,6 +284,7 @@ function Screen({ section, id }: { section: string; id: string }) {
   const { teacher } = useSpace();
   if (section === 'home' || section === 'login' || section === 'register') return <Home />;
   if (section === 'schedule') return <Schedule id={id} />;
+  if (section === 'library' && teacher) return <Exercises />;
   if (section === 'income' && teacher) return <Income />;
   if (section === 'students' && teacher) return <Students id={id} />;
   if (section === 'homework') return <Homework id={id} />;
@@ -329,7 +332,9 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
       ? 'Сегодня, ' + today.toFormat('d MMMM')
       : current === 'history' && !teacher
         ? 'История и доски'
-        : nav.find((n) => n[0] === current)?.[1] || 'Штрих';
+        : current === 'library' && teacher
+          ? 'Библиотека заданий'
+          : nav.find((n) => n[0] === current)?.[1] || 'Штрих';
   function action() {
     if (current === 'students' && !id) return modal({ type: 'invite' });
     if (current === 'materials') return modal({ type: 'material' });
@@ -375,7 +380,7 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
             {nav.map(([key, text, Icon]) => {
               if (
                 (key === 'progress' && teacher) ||
-                ((key === 'students' || key === 'income') && !teacher)
+                ((key === 'students' || key === 'income' || key === 'library') && !teacher)
               )
                 return null;
               const short =
@@ -492,7 +497,7 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
               <span>Разовый урок</span>
             </Button>
           )}
-          {teacher && (
+          {teacher && current !== 'library' && (
             <Button aria-label={label} onClick={action} className="primary-new">
               <Plus />
               <span>{label}</span>

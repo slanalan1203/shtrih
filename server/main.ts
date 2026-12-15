@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { createServer } from 'node:http';
+import { resolve } from 'node:path';
 import express from 'express';
 import next from 'next';
 import { startLocalTurn, stopLocalTurn } from './local-turn';
@@ -42,6 +43,20 @@ async function main() {
     );
     next();
   });
+  // Serve the browser parser and matching worker from this installation. No CDN
+  // or document upload is required, including for fonts and embedded scans.
+  const pdfAssets = resolve('node_modules/pdfjs-dist');
+  for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs', 'pdf.renderer.min.mjs']) {
+    app.get('/vendor/pdfjs/' + name, (_req, res) => {
+      res.type('application/javascript').sendFile(resolve(pdfAssets, 'legacy/build', name));
+    });
+  }
+  for (const folder of ['cmaps', 'standard_fonts', 'iccs', 'wasm']) {
+    app.use(
+      '/vendor/pdfjs/' + folder,
+      express.static(resolve(pdfAssets, folder), { index: false, redirect: false }),
+    );
+  }
   const bot = {};
   app.use('/api', createAPI(events, bot));
   const stopNotifications = startNotifications(events, bot);

@@ -40,7 +40,13 @@ export const shape = z.discriminatedUnion('type', [
   box.extend({ type: z.literal('arrow') }),
   box.extend({ type: z.literal('rect') }),
   box.extend({ type: z.literal('ellipse') }),
-  box.extend({ type: z.literal('image'), assetId: z.uuid() }),
+  box.extend({
+    type: z.literal('image'),
+    assetId: z.uuid(),
+    // Rendered PDF pages use the same permission checks and storage as photographs.
+    pdfPage: z.number().int().min(1).max(10000000).optional(),
+    locked: z.boolean().optional(),
+  }),
 ]);
 export const command = z.object({
   id: z.uuid(),

@@ -1501,3 +1501,179 @@ test('Доход · в разовом уроке учитываются толь
   assert.equal(pending.seats[0].held, null);
   assert.equal(pending.seats[0].version, 0);
 });
+
+const exerciseInput = {
+  topic: 'Алгебра',
+  title: 'Квадратные уравнения',
+  text: 'Найдите корни\n\nx² − 4 = 0',
+  assetId: null,
+};
+
+test('Библиотека · условия, приватность, редактирование и защита версий', async () => {
+  const { t, s } = await createPair();
+  const other = client();
+  await other('register', account());
+  assert.equal((await client()('exercises')).code, 401);
+  assert.equal((await s('exercises')).code, 403);
+  assert.equal((await s('exercises', exerciseInput)).code, 403);
+  for (const invalid of [
+    { topic: '  ' },
+    { title: '' },
+    { text: ' \n' },
+    { topic: 'я'.repeat(81) },
+    { title: 'a'.repeat(121) },
+    { text: '0'.repeat(1401) },
+  ])
+    assert.equal((await t('exercises', { ...exerciseInput, ...invalid })).code, 400);
+  const created = await t('exercises', exerciseInput);
+  assert.equal(created.code, 200);
+  const { id, version } = created.data;
+  assert.equal(created.data.asset, null);
+  assert.equal(created.data.pdfPage, null);
+  assert.equal(created.data.text, exerciseInput.text);
+  assert.ok(version > 0 && Date.parse(created.data.updatedAt));
+  assert.deepEqual((await other('exercises')).data.exercises, []);
+  const path = 'exercises/' + id;
+  const edit = { ...exerciseInput, version, title: 'Корни' };
+  for (const [user, code] of [
+    [s, 403],
+    [other, 404],
+  ] as const) {
+    assert.equal((await user(path, edit, 'PATCH')).code, code);
+    assert.equal((await user(path, { version }, 'DELETE')).code, code);
+  }
+  const second = await t('exercises', { ...exerciseInput, text: 'a'.repeat(1400) });
+  assert.equal(second.code, 200);
+  const list = async () => (await t('exercises')).data.exercises;
+  assert.deepEqual(await list(), [second.data, created.data]);
+  const writes = await Promise.all([t(path, edit, 'PATCH'), t(path, edit, 'PATCH')]);
+  assert.deepEqual(writes.map((v) => v.code).sort(), [200, 409]);
+  const updated = writes.find((v) => v.code === 200)!.data;
+  assert.equal(updated.version, version + 1);
+  assert.equal(updated.title, edit.title);
+  assert.deepEqual(await list(), [updated, second.data]);
+  assert.equal((await t(path, { version }, 'DELETE')).code, 409);
+  assert.deepEqual((await t(path, { version: updated.version }, 'DELETE')).data, { ok: true });
+  assert.deepEqual(await list(), [second.data]);
+});
+
+async function exerciseImage(
+  user: ReturnType<typeof client>,
+  format: 'png' | 'jpeg' | 'webp' | 'gif' = 'png',
+  lesson?: string,
+) {
+  const { default: sharp } = await import('sharp');
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'white' } })
+    .toFormat(format)
+    .toBuffer();
+  const image = await fetch(
+    origin + '/api/files?name=page.' + format + (lesson ? '&lesson=' + lesson : ''),
+    {
+      method: 'POST',
+      headers: {
+        origin,
+        cookie: (await user('session')).cookie,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: new Uint8Array(bytes),
+    },
+  );
+  assert.equal(image.status, 200);
+  return image.json();
+}
+
+test('Библиотека · вложения остаются личными, копия на доске доступна после удаления', async () => {
+  const { t, s, pairId } = await createPair();
+  const other = client();
+  await other('register', account());
+  const [lesson, otherLesson] = (await t('lessons', { ...groupPlan, pairId, count: 2 })).data;
+  const copy = await exerciseImage(t, 'png', lesson.id);
+  const image = await exerciseImage(t);
+  const unused = await download(t, image.id);
+  assert.match(unused.headers.get('content-disposition')!, /^attachment/);
+  const pdf = await uploadText(t, 'document.pdf', '%PDF-1.6\n%%EOF');
+  const create = (assetId: string) => t('exercises', { ...exerciseInput, text: '', assetId });
+  assert.equal((await create(pdf.data.id)).code, 415);
+  assert.equal((await create(copy.id)).code, 403);
+  assert.equal((await create((await exerciseImage(s)).id)).code, 403);
+  const template = await create(image.id);
+  assert.equal(template.code, 200);
+  assert.deepEqual(template.data.asset, image);
+  const room = await t('rooms/' + otherLesson.id);
+  assert.equal(room.code, 200);
+  const privateFile = await fetch(origin + '/api/files/' + image.id, {
+    headers: { cookie: room.cookie, referer: origin + '/room/' + otherLesson.id },
+  });
+  assert.equal(privateFile.status, 200);
+  assert.match(privateFile.headers.get('content-disposition')!, /^inline/);
+  assert.deepEqual(await privateFile.arrayBuffer(), await (await download(s, copy.id)).arrayBuffer());
+  assert.equal((await download(other, image.id)).status, 404);
+  assert.equal((await download(s, image.id)).status, 404);
+  assert.equal((await create(image.id)).code, 403);
+  const material = { title: 'Копия', pairId, assetId: image.id };
+  const task = { title: 'Задача', pairId, text: '', dueAt: '2099-01-15T16:00', files: [image.id] };
+  assert.equal((await t('materials', material)).code, 403);
+  assert.equal((await t('tasks', task)).code, 403);
+  const path = 'exercises/' + template.data.id;
+  let version = template.data.version;
+  const badEdit = await t(path, { ...exerciseInput, assetId: copy.id, version }, 'PATCH');
+  assert.equal(badEdit.code, 403);
+  for (const file of [
+    image,
+    await exerciseImage(t, 'jpeg'),
+    await exerciseImage(t, 'webp'),
+    await exerciseImage(t, 'gif'),
+  ]) {
+    const change = await t(path, { ...exerciseInput, assetId: file.id, version }, 'PATCH');
+    assert.equal(change.code, 200);
+    assert.deepEqual(change.data.asset, file);
+    version = change.data.version;
+  }
+  assert.equal((await t(path, { version }, 'DELETE')).code, 200);
+  assert.equal((await t('materials', material)).code, 403);
+  assert.equal((await download(s, copy.id)).status, 200);
+  assert.equal((await download(s, image.id)).status, 404);
+  assert.deepEqual((await s('workspace')).data.tasks, []);
+});
+
+test('Библиотека · одновременная публикация одного файла разрешает только одно назначение', async () => {
+  const { t, s, pairId } = await createPair();
+  const { id: assetId } = await exerciseImage(t);
+  const [exercise, material] = await Promise.all([
+    t('exercises', { ...exerciseInput, assetId }),
+    t('materials', { title: 'Примеры', pairId, assetId }),
+  ]);
+  assert.deepEqual([exercise.code, material.code].sort(), [200, 403]);
+  assert.equal((await download(s, assetId)).status, exercise.code === 200 ? 404 : 200);
+});
+
+test('Библиотека · номер страницы PDF относится только к текущей иллюстрации', async () => {
+  const t = client();
+  assert.equal((await t('register', account())).code, 200);
+  const { id: assetId } = await exerciseImage(t);
+  const create = (pdfPage: unknown) => t('exercises', { ...exerciseInput, assetId, pdfPage });
+  for (const page of [0, -1, 1.5, 10_000_001, '2']) assert.equal((await create(page)).code, 400);
+  assert.equal((await t('exercises', { ...exerciseInput, pdfPage: 1 })).code, 400);
+  const created = await create(10_000_000);
+  assert.equal(created.code, 200);
+  assert.equal(created.data.pdfPage, 10_000_000);
+  assert.deepEqual((await t('exercises')).data.exercises, [created.data]);
+  const path = 'exercises/' + created.data.id;
+  let version = created.data.version;
+  const invalid = await t(path, { ...exerciseInput, pdfPage: 1, version }, 'PATCH');
+  assert.equal(invalid.code, 400);
+  async function change(assetId: string | null, pdfPage?: number | null) {
+    const updated = await t(path, { ...exerciseInput, assetId, pdfPage, version }, 'PATCH');
+    assert.equal(updated.code, 200);
+    version = updated.data.version;
+    return updated.data.pdfPage;
+  }
+  assert.equal(await change(assetId), 10_000_000);
+  assert.equal(await change(assetId, null), null);
+  assert.equal(await change(assetId, 1), 1);
+  const other = await exerciseImage(t);
+  assert.equal(await change(other.id), null);
+  assert.equal(await change((await exerciseImage(t)).id, 3), 3);
+  assert.equal(await change(null), null);
+  assert.equal((await t('exercises')).data.exercises[0].pdfPage, null);
+});

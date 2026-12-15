@@ -41,6 +41,16 @@ export type Lesson = {
   seriesId: string | null;
 };
 export type Asset = { id: string; name: string; size: number; mime: string };
+export type Exercise = {
+  id: string;
+  topic: string;
+  title: string;
+  text: string;
+  asset: Asset | null;
+  pdfPage: number | null;
+  version: number;
+  updatedAt: string;
+};
 export type Entry = {
   id: string;
   status: TaskStatus;

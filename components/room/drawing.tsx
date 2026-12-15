@@ -87,7 +87,17 @@ export const Drawing = memo(function Drawing({
         );
       }
       case 'image':
-        return <image href={'/api/files/' + s.assetId} x={b.x} y={b.y} width={b.w} height={b.h} />;
+        return (
+          <image
+            data-pdf-page={s.pdfPage}
+            data-locked={s.locked || undefined}
+            href={'/api/files/' + s.assetId}
+            x={b.x}
+            y={b.y}
+            width={b.w}
+            height={b.h}
+          />
+        );
       case 'ellipse':
         return (
           <ellipse cx={b.x + b.w / 2} cy={b.y + b.h / 2} rx={b.w / 2} ry={b.h / 2} fill="transparent" />

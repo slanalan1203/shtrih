@@ -1,0 +1,204 @@
+/* The picker can open above the assignment editor, which is also a dialog. */
+.modal-overlay:has(+ .modal > .pdf-picker) {
+  z-index: 110;
+}
+.modal:has(> .pdf-picker) {
+  z-index: 111;
+  overscroll-behavior: contain;
+  padding-block: 20px;
+}
+.modal:has(> .pdf-picker) .modal-heading {
+  margin-bottom: 4px;
+}
+.modal:has(> .pdf-picker[data-importing='true']) .modal-heading button {
+  visibility: hidden;
+}
+.pdf-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-document,
+.pdf-options,
+.pdf-options > div,
+.pdf-footer,
+.pdf-navigation,
+.pdf-progress [role='status'] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pdf-document,
+.pdf-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+.pdf-document span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pdf-document b {
+  font-weight: 550;
+  white-space: nowrap;
+  padding-left: 9px;
+  border-left: 1px solid var(--field-line);
+}
+.pdf-hint {
+  margin: -6px 0 0;
+}
+.pdf-options > div {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.pdf-options input {
+  height: 42px;
+}
+.pdf-options input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.pdf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.pdf-page {
+  position: relative;
+  display: grid;
+  padding: 9px 9px 6px;
+  gap: 6px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+.pdf-page:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.pdf-page[aria-pressed='true'] {
+  background: var(--pale);
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.pdf-thumbnail {
+  height: clamp(80px, 16dvh, 174px);
+  display: grid;
+  place-items: center;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  font-size: 12px;
+  filter: drop-shadow(0 1px 3px #1620151c);
+}
+.pdf-check {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--pale);
+}
+.pdf-check svg {
+  stroke-width: 2.6;
+}
+.pdf-navigation {
+  justify-content: center;
+  margin-block: -6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.pdf-navigation span {
+  min-width: 96px;
+  text-align: center;
+}
+.pdf-grid:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pdf-grid:has(> :nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pdf-grid:not(:has(> :nth-child(4))) .pdf-thumbnail {
+  height: clamp(160px, 36dvh, 320px);
+}
+.pdf-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 550;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.pdf-progress {
+  display: grid;
+  justify-items: center;
+  padding: 36px 0 20px;
+  gap: 16px;
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .modal:has(> .pdf-picker) {
+    padding: 14px 16px 16px;
+  }
+  .pdf-picker {
+    gap: 11px;
+  }
+  .pdf-options {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pdf-options > div {
+    justify-content: space-between;
+  }
+  .pdf-options .btn {
+    min-height: 38px;
+  }
+  .pdf-grid {
+    gap: 7px;
+  }
+  .pdf-page {
+    padding: 7px 5px 4px;
+    gap: 4px;
+    border-radius: 11px;
+  }
+  .pdf-check {
+    bottom: 5px;
+    right: 5px;
+    width: 17px;
+    height: 17px;
+  }
+  .pdf-check svg {
+    width: 12px;
+  }
+  .pdf-thumbnail {
+    height: clamp(76px, 13dvh, 142px);
+  }
+  .pdf-grid:not(:has(> :nth-child(4))) .pdf-thumbnail {
+    height: min(31dvh, 50vw);
+  }
+  .pdf-footer {
+    padding-top: 12px;
+  }
+  .pdf-footer .btn {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 365px) {
+  .pdf-footer {
+    font-size: 13px;
+  }
+  .pdf-footer .btn,
+  .pdf-options .btn {
+    padding-inline: 8px;
+  }
+}

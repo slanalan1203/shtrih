@@ -60,7 +60,7 @@ async function photo(file: File) {
     canvas.width = canvas.height = 0;
   }
 }
-async function raster(file: File) {
+export async function raster(file: File) {
   if (!file.size || file.size > 10485760) throw new Error(formats);
   if (
     heif.test(file.type) ||
@@ -78,7 +78,7 @@ async function raster(file: File) {
   // Copied images can be re-encoded as PNG but retain a JPEG name, or have no filename.
   return new File([file], 'Изображение.' + mime.slice(6), { type: mime });
 }
-async function aspect(file: File) {
+export async function aspect(file: File) {
   try {
     const bitmap = await createImageBitmap(file);
     const ratio = bitmap.height / bitmap.width;
@@ -99,6 +99,7 @@ type ImageOptions = {
   lessonId: string;
   readOnly: boolean;
   onAdded: (key: string) => void;
+  onPdf: (file: File, target?: Point) => void;
   onText: (text: string, target?: Point) => void;
   pasteAt?: Point;
   onBlocked: (target: Point) => void;
@@ -113,6 +114,7 @@ export function useImages({
   lessonId,
   readOnly,
   onAdded,
+  onPdf,
   onText,
   onBlocked,
   pasteAt,
@@ -136,6 +138,13 @@ export function useImages({
     if (!online) return setError('Для загрузки изображений дождитесь подключения.');
     if (active.current)
       return setError('Предыдущая загрузка ещё идёт. Повторите вставку через несколько секунд.');
+    const pdf = files.find((file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+    if (pdf) {
+      if (files.length > 1)
+        return setError('Добавляйте PDF по одному файлу. Внутри можно выбрать сразу несколько страниц.');
+      onPdf(pdf, target);
+      return;
+    }
     const area = visibleArea(svg.current);
     const control = new AbortController();
     active.current = control;
@@ -251,7 +260,9 @@ export function useImages({
       const files: File[] = [];
       for (const item of items) {
         const mime =
-          item.types.find((type) => supported.test(type)) || item.types.find((type) => heif.test(type));
+          item.types.find((type) => type === 'application/pdf') ||
+          item.types.find((type) => supported.test(type)) ||
+          item.types.find((type) => heif.test(type));
         if (mime)
           files.push(new File([await item.getType(mime)], 'Снимок.' + mime.slice(6), { type: mime }));
       }

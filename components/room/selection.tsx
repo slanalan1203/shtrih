@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { bounds, type Point, type BoardPage, type Shape } from '@/lib/board';
 import type { View } from './drawing';
+import { isPinned } from './insert-layout';
 import { corners } from './image-geometry';
 import type { Handle } from './transform';
 import { visibleArea } from './viewport';
@@ -30,7 +31,7 @@ export function enclosed(board: BoardPage, box: Box, scale: number) {
   // underneath a handwritten answer when selecting just the ink.
   const pad = 2 / scale;
   for (const [id, { value }] of board) {
-    if (!value) continue;
+    if (!value || isPinned(value)) continue;
     const b = bounds(value);
     if (
       b.x >= box.x - pad &&
@@ -129,7 +130,7 @@ export function Frame({
     w = box.w + 2 * pad,
     h = box.h + 2 * padY;
   const boxShape = item?.type === 'rect' || item?.type === 'ellipse';
-  const grips: Handle[] = active ? [] : [...corners];
+  const grips: Handle[] = active || isPinned(item) ? [] : [...corners];
   if (!active && (boxShape || item?.type === 'text') && h * scale >= 52) grips.push('w', 'e');
   if (!active && boxShape && w * scale >= 58) grips.push('n', 's');
   return (
