@@ -9,6 +9,7 @@ import './room.css';
 import './shell.css';
 import './today.css';
 import './hybrid.css';
+import './call-inputs.css';
 
 export const metadata: Metadata = {
   title: 'Штрих — пространство для занятий',

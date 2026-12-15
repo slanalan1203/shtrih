@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Check,
@@ -20,6 +20,7 @@ import {
   Play,
   RefreshCw,
   SendHorizontal,
+  SlidersHorizontal,
   Video,
   VideoOff,
   X,
@@ -31,6 +32,7 @@ import { clockTime } from '@/lib/time';
 import { Avatar, Button, cn, Empty, ErrorNote, IconButton, Loading, Modal, useAction } from '../ui';
 import { Classroom, type RoomState } from './session';
 import { Board, type BoardSettings } from './board';
+import { InputPicker, rearCamera } from './input-picker';
 import { PairTablet } from './devices';
 import { lessonMode, lessonPath, type LessonMode } from '@/lib/lesson-mode';
 import { ModeChoices } from '../entry-modes';
@@ -88,6 +90,7 @@ function Tile({
   person,
   local = false,
   microphone,
+  level,
   expand,
   expanded,
   connection,
@@ -97,12 +100,16 @@ function Tile({
   person: Person;
   local?: boolean;
   microphone?: MediaStreamTrack | null;
+  level?: RefObject<HTMLSpanElement | null>;
   expand: () => void;
   expanded: boolean;
   connection?: RoomState['connection'];
 }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const speaking = useSpeaking(media.mic ? (local ? microphone : stream?.getAudioTracks()[0]) : null);
+  const speaking = useSpeaking(
+    media.mic ? (local ? microphone : stream?.getAudioTracks()[0]) : null,
+    level,
+  );
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
     const video = ref.current!;
@@ -136,7 +143,10 @@ function Tile({
         playsInline
         aria-label={local ? 'Моё видео' : 'Видео собеседника'}
         data-testid={local ? 'local-video' : 'remote-video'}
-        className={cn(!visible && 'no-video', local && !media.screen && 'mirror')}
+        className={cn(
+          !visible && 'no-video',
+          local && !media.screen && !rearCamera(stream?.getVideoTracks()[0]) && 'mirror',
+        )}
       />
       {!visible && <Avatar person={person} size={52} />}
       <span className="tile-name">
@@ -268,7 +278,8 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   const [chat, setChat] = useState(false);
   const [seen, setSeen] = useState(info.messages.length);
   const [mini, setMini] = useState(false);
-  const [devices, setDevices] = useState<'modes' | 'pair' | null>(null);
+  const [devices, setDevices] = useState<'modes' | 'pair' | 'inputs' | null>(null);
+  const level = useRef<HTMLSpanElement>(null);
   const [layout, setLayout] = useState<LessonMode>(entry);
   const [alignRequest, setAlignRequest] = useState(0);
   const board = useRef<BoardSettings>(null);
@@ -500,6 +511,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
               media={state.mine}
               stream={state.local}
               microphone={state.microphone}
+              level={level}
               person={me}
               local
               expanded={!focused && expanded === 'local'}
@@ -510,7 +522,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
         {chat && !tablet && (
           <Chat room={room} state={state} me={me} peer={peer} readOnly={readOnly} close={toggleChat} />
         )}
-        {(state.error || state.deviceError) && (
+        {(state.error || (state.deviceError && devices !== 'inputs')) && (
           <div className="room-warning" role="alert">
             {state.error || state.deviceError}
             <IconButton label="Скрыть предупреждение" onClick={room.dismiss}>
@@ -540,6 +552,14 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
                   onClick={() => room.call?.toggle('video')}
                 >
                   {state.mine.camera ? <Video /> : <VideoOff />}
+                </IconButton>
+                <IconButton
+                  label="Камера и микрофон"
+                  aria-haspopup="dialog"
+                  className="input-settings"
+                  onClick={() => setDevices('inputs')}
+                >
+                  <SlidersHorizontal />
                 </IconButton>
                 <i />
                 <IconButton
@@ -575,6 +595,9 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
           </div>
         )}
       </div>
+      {devices === 'inputs' && video && room.call && (
+        <InputPicker call={room.call} state={state} level={level} close={() => setDevices(null)} />
+      )}
       {devices === 'modes' && !readOnly && (
         <Modal
           title="Режим занятия"

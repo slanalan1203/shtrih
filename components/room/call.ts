@@ -1,9 +1,23 @@
 import type { LinkSocket, MediaState, Signal } from '@/lib/wire';
 
+import {
+  captureInput,
+  constraints,
+  readInputs,
+  saveInputs,
+  systemInputs,
+  touchCamera,
+  type InputChoices,
+  type InputKind as Device,
+} from './input-devices';
+
 const off: MediaState = { mic: false, camera: false, screen: false };
 export interface CallState {
   local: MediaStream | null;
   microphone: MediaStreamTrack | null;
+  camera: MediaStreamTrack | null;
+  inputs: InputChoices;
+  inputBusy: boolean;
   remote: MediaStream | null;
   mine: MediaState;
   theirs: MediaState;
@@ -13,6 +27,9 @@ export interface CallState {
 export const initialCall: CallState = {
   local: null,
   microphone: null,
+  camera: null,
+  inputs: systemInputs,
+  inputBusy: false,
   remote: null,
   mine: off,
   theirs: off,
@@ -20,11 +37,14 @@ export const initialCall: CallState = {
   deviceError: '',
 };
 
-type Device = 'audio' | 'video';
 export class VideoCall {
   private pc?: RTCPeerConnection;
   private tracks: Partial<Record<Device, MediaStreamTrack>> = {};
   private display?: MediaStreamTrack;
+  private inputs: InputChoices;
+  private local: MediaStream | null = null;
+  private switching?: Device;
+  private sharing = false;
   private call = '';
   private candidates: RTCIceCandidateInit[] = [];
   private destroyed = false;
@@ -40,7 +60,9 @@ export class VideoCall {
     private socket: LinkSocket,
     private teacher: boolean,
     private patch: (data: Partial<CallState>) => void,
+    private account: string,
   ) {
+    this.inputs = readInputs(account);
     socket.on('call', this.begin);
     socket.on('signal', this.onSignal);
     socket.on('left', this.peerLeft);
@@ -68,40 +90,46 @@ export class VideoCall {
         this.socket.emit('ready');
     });
   };
+  private busy(value: boolean) {
+    this.acquiring = value;
+    if (!this.destroyed) this.patch({ inputBusy: value, inputs: this.inputs });
+  }
+  private remember(kind: Device, id: string) {
+    this.inputs = { ...this.inputs, [kind]: id };
+    saveInputs(this.account, this.inputs);
+    this.patch({ inputs: this.inputs });
+  }
   private async openDevices() {
     if (!navigator.mediaDevices?.getUserMedia) {
       this.patch({ deviceError: 'Для камеры нужен localhost или HTTPS. Доска и чат доступны.' });
       return;
     }
-    this.acquiring = true;
+    this.busy(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 960 }, height: { ideal: 540 } },
-        audio: { echoCancellation: true, noiseSuppression: true },
+        video: constraints('video', this.inputs.video),
+        audio: constraints('audio', this.inputs.audio),
       });
       stream.getTracks().forEach((t) => this.keep(t));
     } catch {
-      for (const device of ['audio', 'video'] as const) {
+      for (const kind of ['audio', 'video'] as const) {
         if (this.destroyed) return;
         try {
-          await this.openOne(device);
+          this.keep(await captureInput(kind, this.inputs[kind]));
         } catch {
-          /* A missing camera should not disable audio. */
+          // A missing camera should not disable audio. Do not silently open
+          // a different device when a previously chosen input has gone away.
         }
       }
-      if (!this.destroyed)
+      if (!this.destroyed && (!this.tracks.audio || !this.tracks.video))
         this.patch({
           deviceError:
-            'Не все устройства доступны. Проверьте разрешения браузера и включите их на панели.',
+            'Не все устройства доступны. Проверьте разрешения или выберите другое устройство в настройках звонка.',
         });
     } finally {
-      this.acquiring = false;
-      if (!this.destroyed) this.publish();
+      this.busy(false);
+      this.publish();
     }
-  }
-  private async openOne(kind: Device) {
-    const stream = await navigator.mediaDevices.getUserMedia({ [kind]: true });
-    for (const t of stream.getTracks()) this.keep(t);
   }
   private keep(track: MediaStreamTrack) {
     if (this.destroyed) {
@@ -109,39 +137,126 @@ export class VideoCall {
       return;
     }
     const kind = track.kind as Device;
-    this.tracks[kind]?.stop();
+    const old = this.tracks[kind];
     this.tracks[kind] = track;
+    if (old && old !== track) {
+      old.onended = null;
+      old.stop();
+    }
     track.onended = () => {
+      if (this.destroyed || this.tracks[kind] !== track || this.switching === kind) return;
       delete this.tracks[kind];
+      this.remember(kind, '');
+      this.patch({
+        deviceError:
+          (kind === 'video' ? 'Камера отключена.' : 'Микрофон отключён.') +
+          ' Выберите другой источник и включите его.',
+      });
       this.publish();
     };
   }
   toggle = async (kind: Device) => {
-    if (this.acquiring || this.destroyed) return;
+    if (this.destroyed) return;
     const track = this.tracks[kind];
+    if (this.acquiring && !track) return;
     this.patch({ deviceError: '' });
     if (track) {
-      track.stop();
       delete this.tracks[kind];
+      track.onended = null;
+      track.stop();
     } else {
-      this.acquiring = true;
+      this.busy(true);
       try {
-        await this.openOne(kind);
+        this.keep(await captureInput(kind, this.inputs[kind]));
       } catch {
-        this.patch({
-          deviceError:
-            kind === 'audio'
-              ? 'Микрофон недоступен. Разрешите доступ в настройках браузера.'
-              : 'Камера недоступна. Разрешите доступ в настройках браузера.',
-        });
+        if (!this.destroyed)
+          this.patch({
+            deviceError:
+              kind === 'audio'
+                ? 'Микрофон недоступен. Проверьте доступ или выберите другой микрофон.'
+                : 'Камера недоступна. Проверьте доступ или выберите другую камеру.',
+          });
       } finally {
-        this.acquiring = false;
+        this.busy(false);
       }
     }
     this.publish();
   };
+  chooseInput = async (kind: Device, id: string) => {
+    if (this.acquiring || this.destroyed || this.inputs[kind] === id) return;
+    this.patch({ deviceError: '' });
+    const old = this.tracks[kind];
+    // Choosing an input must never unmute a disabled microphone or camera.
+    if (!old) {
+      this.remember(kind, id);
+      return;
+    }
+
+    const current = () => !this.destroyed && this.tracks[kind] === old;
+    const prior = this.inputs[kind] || old.getSettings?.().deviceId || '';
+    let next: MediaStreamTrack | undefined;
+    this.busy(true);
+    this.switching = kind;
+    try {
+      try {
+        next = await captureInput(kind, id);
+      } catch (error) {
+        // A phone can have front/back cameras but only one hardware capture
+        // session. Only release the old camera on an explicit busy error.
+        if (
+          kind !== 'video' ||
+          !current() ||
+          !touchCamera() ||
+          !['NotReadableError', 'AbortError'].includes((error as Error).name)
+        )
+          throw error;
+        old.stop();
+        next = await captureInput(kind, id);
+      }
+      if (!current()) return;
+      const sender = kind === 'audio' ? this.audioSender : !this.display ? this.videoSender : undefined;
+      if (sender) await sender.replaceTrack(next);
+      if (!current()) return;
+      this.keep(next);
+      next = undefined;
+      this.remember(kind, id);
+    } catch {
+      if (!current()) return;
+      next?.stop();
+      next = undefined;
+      if (old.readyState === 'ended') {
+        try {
+          const restored = await captureInput(kind, prior);
+          if (!current()) {
+            restored.stop();
+            return;
+          }
+          this.keep(restored);
+        } catch {
+          if (!current()) return;
+          delete this.tracks[kind];
+        }
+      }
+      const kept = !!this.tracks[kind];
+      this.patch({
+        deviceError:
+          kind === 'audio'
+            ? kept
+              ? 'Не удалось сменить микрофон. Продолжает работать прежний.'
+              : 'Микрофон недоступен. Выберите другой и включите его.'
+            : kept
+              ? 'Не удалось сменить камеру. Продолжает работать прежняя.'
+              : 'Камера недоступна. Выберите другую и включите её.',
+      });
+    } finally {
+      next?.stop();
+      this.switching = undefined;
+      this.busy(false);
+      this.publish();
+    }
+  };
   share = async () => {
-    if (this.destroyed) return;
+    if (this.destroyed || this.sharing) return;
     if (this.display) {
       this.display.stop();
       this.display = undefined;
@@ -152,6 +267,7 @@ export class VideoCall {
       this.patch({ deviceError: 'В этом браузере нет демонстрации экрана.' });
       return;
     }
+    this.sharing = true;
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       if (this.destroyed) {
@@ -166,8 +282,10 @@ export class VideoCall {
       this.patch({ deviceError: '' });
       this.publish();
     } catch (e) {
-      if ((e as Error).name !== 'NotAllowedError')
+      if (!this.destroyed && (e as Error).name !== 'NotAllowedError')
         this.patch({ deviceError: 'Не удалось запустить демонстрацию.' });
+    } finally {
+      this.sharing = false;
     }
   };
   private publish() {
@@ -179,10 +297,16 @@ export class VideoCall {
       camera: Boolean(this.tracks.video),
       screen: Boolean(this.display),
     };
-    this.patch({ local: new MediaStream(video ? [video] : []), microphone: audio ?? null, mine: media });
-    if (this.videoSender?.track !== video)
+    if (video !== this.local?.getVideoTracks()[0]) this.local = video ? new MediaStream([video]) : null;
+    this.patch({
+      local: this.local,
+      microphone: audio ?? null,
+      camera: this.tracks.video ?? null,
+      mine: media,
+    });
+    if (this.videoSender && this.videoSender.track !== (video ?? null))
       void this.videoSender?.replaceTrack(video ?? null).catch(this.restart);
-    if (this.audioSender?.track !== audio)
+    if (this.audioSender && this.audioSender.track !== (audio ?? null))
       void this.audioSender?.replaceTrack(audio ?? null).catch(this.restart);
     if (this.call && this.socket.connected) this.socket.emit('signal', { call: this.call, media });
   }
@@ -307,6 +431,8 @@ export class VideoCall {
     this.clearPeer();
     this.display?.stop();
     Object.values(this.tracks).forEach((t) => t?.stop());
+    this.tracks = {};
+    this.local = null;
     this.patch(initialCall);
   }
 }

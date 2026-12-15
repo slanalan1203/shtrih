@@ -186,7 +186,7 @@ export class Classroom {
         if (this.writable()) {
           // Do not even ask for media permission until the server has assigned the call.
           if (result.device === 'call') {
-            this.call ??= new VideoCall(socket, this.me.role === 'TEACHER', this.patch);
+            this.call ??= new VideoCall(socket, this.me.role === 'TEACHER', this.patch, this.me.id);
             this.call.ready();
           }
           void this.flush();

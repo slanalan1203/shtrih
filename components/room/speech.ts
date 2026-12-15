@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 
 // Require two loud frames and keep the outline through short gaps between syllables.
 export class VoiceLevel {
@@ -21,7 +21,7 @@ export class VoiceLevel {
 
 // A passive analyser only. It never routes the microphone to the loudspeaker,
 // requests another microphone, records samples, or sends levels to the peer.
-export function useSpeaking(track?: MediaStreamTrack | null) {
+export function useSpeaking(track?: MediaStreamTrack | null, level?: RefObject<HTMLSpanElement | null>) {
   const [speaker, setSpeaker] = useState<MediaStreamTrack | null>(null);
   useEffect(() => {
     if (!track || track.readyState !== 'live' || typeof AudioContext === 'undefined') return;
@@ -45,7 +45,16 @@ export function useSpeaking(track?: MediaStreamTrack | null) {
       if (audio.state !== 'running' && audio.state !== 'closed' && !document.hidden)
         void audio.resume().catch(() => {});
     };
-    const silence = () => setSpeaker(null);
+    // Use this same passive analyser for the local settings meter. No extra
+    // audio context or React render on every sample.
+    const meter = (rms: number) => {
+      if (level?.current)
+        level.current.style.transform = 'scaleX(' + Math.min(1, Math.sqrt(rms * 5)) + ')';
+    };
+    const silence = () => {
+      meter(0);
+      setSpeaker(null);
+    };
     const measure = () => {
       if (
         document.hidden ||
@@ -60,7 +69,9 @@ export function useSpeaking(track?: MediaStreamTrack | null) {
       analyser.getFloatTimeDomainData(samples);
       let energy = 0;
       for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
-      setSpeaker(detector.sample(Math.sqrt(energy / samples.length), performance.now()) ? track : null);
+      const rms = Math.sqrt(energy / samples.length);
+      meter(rms);
+      setSpeaker(detector.sample(rms, performance.now()) ? track : null);
     };
     resume();
     const timer = window.setInterval(measure, 50);
@@ -80,6 +91,6 @@ export function useSpeaking(track?: MediaStreamTrack | null) {
       analyser.disconnect();
       void audio.close().catch(() => {});
     };
-  }, [track]);
+  }, [track, level]);
   return !!track && speaker === track;
 }
