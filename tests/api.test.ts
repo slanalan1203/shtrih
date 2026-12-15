@@ -1230,3 +1230,274 @@ test('Разовая ссылка · четыре разных гостя, ис�
   await expireQuick(events);
   assert.equal((await t('rooms/' + id)).data.lesson.status, 'DONE');
 });
+
+async function incomeOf(t: ReturnType<typeof client>) {
+  const response = await t('income');
+  assert.equal(response.code, 200);
+  return response.data.lessons as import('../lib/types').IncomeLesson[];
+}
+
+const lessonPrice = (pairId: string, hourlyKopecks: number | null, minutes = 60) => ({
+  pairId,
+  hourlyKopecks,
+  minutes,
+  held: true,
+  version: 0,
+});
+
+test('Доход · ставка видна только своему преподавателю и фиксируется при завершении', async () => {
+  const { t, s, pairId } = await createPair();
+  const other = client();
+  await other('register', account());
+  const path = 'income/rates/' + pairId;
+  const rate = { minutes: 120, hourlyKopecks: 153045, version: 0 };
+  assert.equal((await client()('income')).code, 401);
+  assert.equal((await s('income')).code, 403);
+  for (const invalid of [
+    { minutes: 9 },
+    { minutes: 301 },
+    { hourlyKopecks: -1 },
+    { hourlyKopecks: 1.1 },
+    { hourlyKopecks: 1000000000 },
+  ])
+    assert.equal((await t(path, { ...rate, ...invalid }, 'PATCH')).code, 400);
+  const writes = await Promise.all([t(path, rate, 'PATCH'), t(path, rate, 'PATCH')]);
+  assert.deepEqual(writes.map((r) => r.code).sort(), [200, 409]);
+  const saved = (await t('workspace')).data.pairs[0].rate;
+  assert.deepEqual(saved, { ...rate, version: 1 });
+  const planned = await t('lessons', {
+    ...groupPlan,
+    startsAt: '2099-01-10T12:00',
+    duration: 90,
+    pairId,
+  });
+  const id = planned.data[0].id;
+  assert.deepEqual(await incomeOf(t), []);
+  const finish = () => t('lessons/' + id, { action: 'finish' }, 'PATCH');
+  const completed = await Promise.all([finish(), finish()]);
+  assert.deepEqual(completed.map((r) => r.code).sort(), [200, 409]);
+  const report = await incomeOf(t);
+  assert.equal(report.length, 1);
+  const [lesson] = report;
+  assert.equal(lesson.id, id);
+  assert.equal(lesson.startsAt, (await t('workspace')).data.lessons[0].finishedAt);
+  const [seat] = lesson.seats;
+  assert.equal(seat.pairId, pairId);
+  assert.equal(seat.minutes, 90);
+  assert.equal(seat.hourlyKopecks, rate.hourlyKopecks);
+  assert.equal(seat.held, true);
+  assert.ok(seat.version > 0);
+  assert.deepEqual(await incomeOf(other), []);
+  for (const [user, code] of [
+    [s, 403],
+    [other, 404],
+  ] as const) {
+    assert.equal((await user(path, { ...saved, hourlyKopecks: 0 }, 'PATCH')).code, code);
+    const change = { ...lessonPrice(pairId, 0), version: seat.version };
+    assert.equal(
+      (await user('income/lessons/' + id, { revision: lesson.revision, seats: [change] }, 'PATCH')).code,
+      code,
+    );
+  }
+  for (const route of ['workspace', 'rooms/' + id]) {
+    const response = await s(route);
+    assert.equal(response.code, 200);
+    assert.doesNotMatch(JSON.stringify(response.data), /"rate":|"hourlyKopecks":|"income":/);
+  }
+  assert.equal(
+    (await t(path, { ...saved, hourlyKopecks: 250000, applyMissing: true }, 'PATCH')).code,
+    200,
+  );
+  assert.deepEqual(await incomeOf(t), report);
+});
+
+test('Доход · истёкший урок ждёт отметки, будущие и отменённые исключены, пропуск можно исправить', async () => {
+  const { t, pairId } = await createPair();
+  const [past, cancelled] = (
+    await t('lessons', { ...groupPlan, pairId, startsAt: '2020-01-10T12:00', count: 2 })
+  ).data;
+  const [future] = (await t('lessons', { ...groupPlan, pairId, startsAt: '2099-02-01T10:00' })).data;
+  assert.equal((await t('lessons/' + cancelled.id, { action: 'cancel' }, 'PATCH')).code, 200);
+  const rows = await incomeOf(t);
+  assert.deepEqual(
+    rows.map((l) => l.id),
+    [past.id],
+  );
+  assert.equal(rows[0].seats[0].held, null);
+  const seat = lessonPrice(pairId, 123400, 40);
+  let revision = rows[0].revision;
+  const mark = (id: string, entry = seat) =>
+    t('income/lessons/' + id, { revision, seats: [entry] }, 'PATCH');
+  for (const id of [future.id, cancelled.id]) assert.equal((await mark(id)).code, 409);
+  for (const invalid of [{ minutes: 0 }, { minutes: 1441 }, { minutes: 60.5 }, { hourlyKopecks: -1 }])
+    assert.equal((await mark(past.id, { ...seat, ...invalid })).code, 400);
+  assert.equal((await mark(past.id, { ...seat, held: false })).code, 200);
+  const [skipRow] = await incomeOf(t);
+  const skipped = skipRow.seats[0];
+  revision = skipRow.revision;
+  assert.equal(skipped.held, false);
+  assert.equal((await mark(past.id, { ...seat, version: skipped.version })).code, 200);
+  const move = { action: 'move', ...groupPlan, startsAt: '2020-01-11T12:00' };
+  for (const change of [move, { action: 'cancel' }])
+    assert.equal((await t('lessons/' + past.id, change, 'PATCH')).code, 409);
+  assert.equal((await t('lessons/' + past.id, { action: 'finish' }, 'PATCH')).code, 200);
+  const [final] = await incomeOf(t);
+  assert.equal(final.startsAt, past.startsAt);
+  assert.equal(final.seats[0].held, true);
+  assert.equal(final.seats[0].minutes, seat.minutes);
+  assert.equal(final.seats[0].hourlyKopecks, seat.hourlyKopecks);
+});
+
+test('Доход · в группе цены и посещение индивидуальны, при конфликте весь урок остаётся без изменений', async () => {
+  const {
+    t,
+    pairIds: [a, b, outsider],
+  } = await makeClass();
+  const rate = (pairId: string, hourlyKopecks: number, version = 0, applyMissing = false) =>
+    t('income/rates/' + pairId, { minutes: 60, hourlyKopecks, version, applyMissing }, 'PATCH');
+  assert.equal((await rate(a, 0)).code, 200);
+  const [group] = (await t('lessons', { ...groupPlan, pairIds: [a, b] })).data;
+  assert.equal((await t('lessons/' + group.id, { action: 'finish' }, 'PATCH')).code, 200);
+  const prices = async () => (await incomeOf(t))[0].seats;
+  const initial = await prices();
+  assert.equal(initial.length, 2);
+  assert.equal(initial.find((s) => s.pairId === a)?.hourlyKopecks, 0);
+  assert.equal(initial.find((s) => s.pairId === b)?.hourlyKopecks, null);
+  assert.ok(initial.every((s) => s.held === true));
+  assert.equal((await rate(b, 85000)).code, 200);
+  assert.deepEqual(await prices(), initial);
+  assert.equal((await rate(b, 95000, 1, true)).code, 200);
+  const priced = await prices();
+  const one = {
+    ...lessonPrice(a, 70000),
+    version: priced.find((s) => s.pairId === a)!.version,
+    held: false,
+  };
+  const two = { ...lessonPrice(b, 135000, 75), version: priced.find((s) => s.pairId === b)!.version };
+  assert.equal(priced.find((s) => s.pairId === b)?.hourlyKopecks, 95000);
+  const { revision } = (await incomeOf(t))[0];
+  const save = (...seats: (typeof one)[]) =>
+    t('income/lessons/' + group.id, { revision, seats }, 'PATCH');
+  for (const invalid of [[one], [one, one], [one, lessonPrice(outsider, 0)]])
+    assert.equal((await save(...invalid)).code, 400);
+  assert.equal((await save(one, { ...two, version: two.version - 1 })).code, 409);
+  assert.deepEqual(await prices(), priced);
+  assert.equal((await save(one, two)).code, 200);
+  const adjusted = await prices();
+  assert.equal(adjusted.find((s) => s.pairId === a)?.held, false);
+  assert.equal(adjusted.find((s) => s.pairId === b)?.hourlyKopecks, two.hourlyKopecks);
+  assert.equal(adjusted.find((s) => s.pairId === b)?.minutes, two.minutes);
+  const [next] = (await t('lessons', { ...groupPlan, pairIds: [a, b], startsAt: '2021-06-08T10:00' }))
+    .data;
+  assert.equal((await t('lessons/' + next.id, { action: 'finish' }, 'PATCH')).code, 200);
+  const { seats } = (await incomeOf(t)).find((l) => l.id === next.id)!;
+  assert.equal(seats.find((s) => s.pairId === a)?.hourlyKopecks, 0);
+  assert.equal(seats.find((s) => s.pairId === b)?.hourlyKopecks, 95000);
+  assert.ok(seats.every((s) => s.held === true && s.minutes === groupPlan.duration));
+});
+
+test('Доход · старая форма не отмечает урок после переноса или смены ставки', async () => {
+  const { t, pairId } = await createPair();
+  const [past] = (await t('lessons', { ...groupPlan, pairId, startsAt: '2021-08-03T19:00' })).data;
+  const [first] = await incomeOf(t);
+  const save = (revision: string) =>
+    t('income/lessons/' + past.id, { revision, seats: [lessonPrice(pairId, 123456)] }, 'PATCH');
+  assert.equal(
+    (
+      await t(
+        'lessons/' + past.id,
+        { ...groupPlan, action: 'move', startsAt: '2021-08-04T20:00', duration: 120 },
+        'PATCH',
+      )
+    ).code,
+    200,
+  );
+  assert.equal((await save(first.revision)).code, 409);
+  const [second] = await incomeOf(t);
+  assert.equal(
+    (await t('income/rates/' + pairId, { version: 0, minutes: 120, hourlyKopecks: 250000 }, 'PATCH'))
+      .code,
+    200,
+  );
+  assert.equal((await save(second.revision)).code, 409);
+  const [latest] = await incomeOf(t);
+  assert.equal(latest.seats[0].held, null);
+  assert.equal(latest.seats[0].minutes, 120);
+  assert.equal(latest.seats[0].hourlyKopecks, 250000);
+});
+
+test('Доход · при одновременном завершении и заполнении цен учитывается только проведённый урок', async () => {
+  const { t, pairId } = await createPair();
+  const [missed, lesson] = (
+    await t('lessons', { ...groupPlan, pairId, startsAt: '2021-10-10T12:00', count: 2 })
+  ).data;
+  const seats = [{ ...lessonPrice(pairId, null), held: false }];
+  const { revision } = (await incomeOf(t)).find((l) => l.id === missed.id)!;
+  assert.equal((await t('income/lessons/' + missed.id, { revision, seats }, 'PATCH')).code, 200);
+  const rate = { minutes: 120, hourlyKopecks: 162500, version: 0, applyMissing: true };
+  const writes = await Promise.all([
+    t('lessons/' + lesson.id, { action: 'finish' }, 'PATCH'),
+    t('income/rates/' + pairId, rate, 'PATCH'),
+  ]);
+  assert.deepEqual(
+    writes.map((r) => r.code),
+    [200, 200],
+  );
+  const report = await incomeOf(t);
+  assert.equal(report.length, 2);
+  assert.equal(report.find((l) => l.id === missed.id)?.seats[0].hourlyKopecks, null);
+  const paid = report.find((l) => l.id === lesson.id)!.seats;
+  assert.equal(paid.length, 1);
+  assert.equal(paid[0].held, true);
+  assert.equal(paid[0].minutes, lesson.duration);
+  assert.equal(paid[0].hourlyKopecks, rate.hourlyKopecks);
+});
+
+test('Доход · в разовом уроке учитываются только вошедшие гости, истечение ссылки ждёт отметки', async () => {
+  const t = client();
+  await t('register', account());
+  async function visit() {
+    const guest = client();
+    const { id, key } = (await t('quick', { title: 'Пробный урок', seats: 4, hours: 2 })).data;
+    await guest('quick/preview', { key });
+    assert.equal((await guest('quick/join', { key, name: 'Инна' })).code, 200);
+    assert.equal((await guest('income')).code, 401);
+    return id;
+  }
+  const empty = (await t('quick', { title: 'Пробный урок без гостей', seats: 2, hours: 2 })).data;
+  assert.equal((await t('lessons/' + empty.id, { action: 'finish' }, 'PATCH')).data.hasIncome, false);
+  const id = await visit();
+  assert.deepEqual(await incomeOf(t), []);
+  assert.equal((await t('lessons/' + id, { action: 'finish' }, 'PATCH')).code, 200);
+  const [quick] = await incomeOf(t);
+  assert.equal(quick.quick, true);
+  assert.deepEqual(
+    quick.seats.map((s) => s.person.name),
+    ['Инна'],
+  );
+  const [visitor] = quick.seats;
+  assert.equal(visitor.held, true);
+  assert.equal(visitor.hourlyKopecks, null);
+  const seat = { ...lessonPrice(visitor.pairId, 84000, 45), version: visitor.version };
+  const rate = { minutes: 45, hourlyKopecks: 84000, version: 0 };
+  assert.equal((await t('income/rates/' + visitor.pairId, rate, 'PATCH')).code, 404);
+  assert.equal(
+    (await t('income/lessons/' + id, { revision: quick.revision, seats: [seat] }, 'PATCH')).code,
+    200,
+  );
+  assert.equal((await incomeOf(t))[0].seats[0].minutes, 45);
+  assert.deepEqual((await t('workspace')).data.pairs, []);
+
+  const expired = await visit();
+  const { db } = await import('../server/database');
+  const { expireQuick } = await import('../server/quick');
+  await db.quickLesson.update({
+    where: { lessonId: expired },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  });
+  await expireQuick(events);
+  const pending = (await incomeOf(t)).find((l) => l.id === expired)!;
+  assert.equal(pending.seats.length, 1);
+  assert.equal(pending.seats[0].held, null);
+  assert.equal(pending.seats[0].version, 0);
+});

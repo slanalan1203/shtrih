@@ -19,6 +19,7 @@ import {
   Search,
   UserRoundPlus,
   UsersRound,
+  Wallet,
   X,
 } from 'lucide-react';
 import { lessonMode, lessonPath } from '@/lib/lesson-mode';
@@ -32,6 +33,8 @@ import { ThemeButton } from './theme';
 import { Space, go, useSpace, useRoute, type Popup, type NoteDraft } from './context';
 import { Avatar, Button, cn, Empty, IconButton, Loading, Mark } from './ui';
 import { Home, History, Progress } from './dashboard';
+import { Income } from './income';
+import { RateSettings } from './rates';
 import { QuickLesson } from './quick-lesson';
 import { GroupForm } from './groups';
 import { Schedule, LessonForm } from './schedule';
@@ -45,6 +48,7 @@ const nav = [
   ['homework', 'Домашние задания', NotebookPen],
   ['materials', 'Материалы', FolderOpen],
   ['history', 'История занятий', Clock3],
+  ['income', 'Доход', Wallet],
   ['progress', 'Мой прогресс', ChartNoAxesCombined],
 ] as const;
 type Session = { me: Me | null; demo: boolean; restricted: boolean };
@@ -247,6 +251,9 @@ export function Application() {
       </Shell>
       {popup?.type === 'lesson' && <LessonForm {...popup} close={close} />}
       {teacher && popup?.type === 'group' && <GroupForm id={popup.id} close={close} />}
+      {teacher && (popup?.type === 'rates' || popup?.type === 'rate') && (
+        <RateSettings initialId={popup.type === 'rate' ? popup.pairId : undefined} close={close} />
+      )}
       {teacher && popup?.type === 'quick' && <QuickLesson close={close} />}
       {popup?.type === 'invite' && <Invite close={close} />}
       {popup?.type === 'profile' && <Profile close={close} />}
@@ -275,6 +282,7 @@ function Screen({ section, id }: { section: string; id: string }) {
   const { teacher } = useSpace();
   if (section === 'home' || section === 'login' || section === 'register') return <Home />;
   if (section === 'schedule') return <Schedule id={id} />;
+  if (section === 'income' && teacher) return <Income />;
   if (section === 'students' && teacher) return <Students id={id} />;
   if (section === 'homework') return <Homework id={id} />;
   if (section === 'history') return <History />;
@@ -365,7 +373,11 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
           )}
           <nav id="sections" aria-label="Основное меню" className={cn('main-nav', menu && 'open')}>
             {nav.map(([key, text, Icon]) => {
-              if ((key === 'progress' && teacher) || (key === 'students' && !teacher)) return null;
+              if (
+                (key === 'progress' && teacher) ||
+                ((key === 'students' || key === 'income') && !teacher)
+              )
+                return null;
               const short =
                 key === 'history'
                   ? 'История'

@@ -213,6 +213,7 @@ export async function seed() {
             startsAt: start.toJSDate(),
             duration: 60,
             status: 'DONE',
+            income: { create: { pairId: pairs[n].id, minutes: 60 } },
             finishedAt: start.plus({ hours: 1 }).toJSDate(),
             board: { create: { state } },
             messages: {

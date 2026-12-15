@@ -30,6 +30,7 @@ import {
   SlidersHorizontal,
   Video,
   VideoOff,
+  Wallet,
   X,
 } from 'lucide-react';
 import { GroupCall, RosterButton, participants } from './group-call';
@@ -329,7 +330,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   const [expanded, expand] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [uploading, setUploading] = useState(0);
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useState<{ hasIncome: boolean } | null>(null);
   const action = useAction();
   const router = useRouter();
   const teacher = me.role === 'TEACHER';
@@ -471,9 +472,13 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   }
   async function finish() {
     await action.run(async () => {
-      await api('lessons/' + lesson.id, { action: 'finish' }, 'PATCH');
+      const result = await api<{ hasIncome: boolean }>(
+        'lessons/' + lesson.id,
+        { action: 'finish' },
+        'PATCH',
+      );
       setConfirm(false);
-      setFinished(true);
+      setFinished(result);
       expand('');
     });
   }
@@ -869,8 +874,17 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
               ? 'Гостевая ссылка отключена. Доску можно открыть в разделе «Разовый урок».'
               : 'Доска и сообщения сохранены. Вы можете выдать домашнюю работу по теме урока.'
           }
-          close={() => setFinished(false)}
+          close={() => setFinished(null)}
         >
+          {teacher && finished.hasIncome && (
+            <Button
+              variant="soft"
+              className="w-full"
+              onClick={() => router.push('/income/' + lesson.id)}
+            >
+              <Wallet /> Проверить доход за урок
+            </Button>
+          )}
           <div className="actions">
             <Button variant="secondary" onClick={leave}>
               <Check />

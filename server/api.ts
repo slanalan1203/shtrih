@@ -4,6 +4,7 @@ import { groupRouter } from './groups';
 import { taskRouter } from './tasks';
 import { fileRouter } from './files';
 import { lessonRouter } from './lessons';
+import { incomeRouter } from './income';
 import { workspaceRouter } from './workspace';
 import express, { type ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
@@ -79,6 +80,7 @@ export function createAPI(events: Events, bot: BotProfile = {}) {
   api.use(workspaceRouter(events));
   api.use(groupRouter(events));
   api.use(lessonRouter(events));
+  api.use(incomeRouter(events));
   api.use(fileRouter(events));
   api.use(taskRouter(events));
   api.use((_req, res) => {

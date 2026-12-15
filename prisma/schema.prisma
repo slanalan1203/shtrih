@@ -76,21 +76,47 @@ model Invite {
 }
 
 model Pair {
-  id           String        @id @default(uuid()) @db.Uuid
-  teacherId    String        @db.Uuid
-  studentId    String        @db.Uuid
-  notes        String        @default("")
-  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
-  teacher      User          @relation("teacher", fields: [teacherId], references: [id])
-  student      User          @relation("student", fields: [studentId], references: [id])
+  id           String         @id @default(uuid()) @db.Uuid
+  teacherId    String         @db.Uuid
+  studentId    String         @db.Uuid
+  notes        String         @default("")
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
+  teacher      User           @relation("teacher", fields: [teacherId], references: [id])
+  student      User           @relation("student", fields: [studentId], references: [id])
   lessons      Lesson[]
   guestLessons LessonGuest[]
   memberships  GroupMember[]
+  rate         StudentRate?
+  income       LessonIncome[]
   tasks        Task[]
   materials    Material[]
 
   @@unique([teacherId, studentId])
   @@index([studentId])
+}
+
+// Private to the teacher in this particular pair. Zero is free, null is unknown.
+model StudentRate {
+  pairId        String @id @db.Uuid
+  minutes       Int    @default(60)
+  hourlyKopecks Int?
+  version       Int    @default(1)
+  pair          Pair   @relation(fields: [pairId], references: [id], onDelete: Cascade)
+}
+
+// Keep a snapshot per attendee, independent of later edits to the usual rate.
+model LessonIncome {
+  lessonId      String  @db.Uuid
+  pairId        String  @db.Uuid
+  held          Boolean @default(true)
+  minutes       Int
+  hourlyKopecks Int?
+  version       Int     @default(1)
+  lesson        Lesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  pair          Pair    @relation(fields: [pairId], references: [id], onDelete: Cascade)
+
+  @@id([lessonId, pairId])
+  @@index([pairId])
 }
 
 // A named list is an editable template. Lesson access never depends on it.
@@ -131,21 +157,22 @@ model LessonGuest {
 
 model Lesson {
   quick      QuickLesson?
-  id         String        @id @default(uuid()) @db.Uuid
-  pairId     String        @db.Uuid
+  id         String         @id @default(uuid()) @db.Uuid
+  pairId     String         @db.Uuid
   groupName  String?
   guests     LessonGuest[]
-  seriesId   String?       @db.Uuid
+  seriesId   String?        @db.Uuid
   title      String
-  startsAt   DateTime      @db.Timestamptz(3)
+  startsAt   DateTime       @db.Timestamptz(3)
   duration   Int
-  status     LessonStatus  @default(PLANNED)
-  finishedAt DateTime?     @db.Timestamptz(3)
-  pair       Pair          @relation(fields: [pairId], references: [id])
+  status     LessonStatus   @default(PLANNED)
+  finishedAt DateTime?      @db.Timestamptz(3)
+  pair       Pair           @relation(fields: [pairId], references: [id])
   messages   Message[]
   tasks      Task[]
   board      Board?
   images     Asset[]
+  income     LessonIncome[]
 
   @@index([pairId, startsAt])
   @@index([seriesId])

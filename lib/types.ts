@@ -3,7 +3,26 @@ export type LessonStatus = 'PLANNED' | 'LIVE' | 'DONE' | 'CANCELLED';
 export type TaskStatus = 'ASSIGNED' | 'SUBMITTED' | 'REVISION' | 'ACCEPTED';
 export type Person = { id: string; name: string; color: number; bio: string; timezone: string };
 export type Me = Person & { email: string; role: Role };
-export type Pair = { id: string; person: Person; notes?: string; createdAt: string };
+export type StudentRate = { minutes: number; hourlyKopecks: number | null; version: number };
+export type Pair = {
+  id: string;
+  person: Person;
+  notes?: string;
+  createdAt: string;
+  rate?: StudentRate | null;
+};
+export type IncomeSeat = StudentRate & { pairId: string; person: Face; held: boolean | null };
+export type IncomeLesson = {
+  id: string;
+  revision: string;
+  title: string;
+  startsAt: string;
+  duration: number;
+  status: LessonStatus;
+  groupName?: string | null;
+  quick: boolean;
+  seats: IncomeSeat[];
+};
 export type Face = Pick<Person, 'id' | 'name' | 'color'>;
 export type Classmate = Face & { pairId?: string };
 export type StudyGroup = { id: string; name: string; version: number; pairIds: string[] };

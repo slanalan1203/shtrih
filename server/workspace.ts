@@ -16,11 +16,12 @@ export function workspaceRouter(events: Events) {
     const [pairs, lessons, tasks, materials, notices, groups] = await db.$transaction(
       [
         db.pair.findMany({
-          where: { ...where, student: { guestSeat: null } },
+          where: { ...(teacher ? { teacherId: me.id } : where), student: { guestSeat: null } },
           select: {
             id: true,
             createdAt: true,
             notes: teacher,
+            rate: teacher && { select: { minutes: true, hourlyKopecks: true, version: true } },
             teacher: { select: publicPerson },
             student: { select: publicPerson },
           },
@@ -82,7 +83,7 @@ export function workspaceRouter(events: Events) {
         id: p.id,
         createdAt: p.createdAt,
         person: teacher ? p.student : p.teacher,
-        ...(teacher ? { notes: p.notes } : {}),
+        ...(teacher ? { notes: p.notes, rate: p.rate } : {}),
       })),
       lessons: lessons.map((l) => ({
         ...showLesson(l, me),

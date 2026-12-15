@@ -24,6 +24,7 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { Groups } from './groups';
+import { StudentRateCard } from './rates';
 import { attends, classNameOf } from '@/lib/groups';
 import { api } from '@/lib/http';
 import { active, type Pair, type Workspace } from '@/lib/types';
@@ -523,6 +524,7 @@ function Student({ person: p }: { person: Pair }) {
           </section>
         </div>
         <div className="dash-column">
+          <StudentRateCard student={p} />
           <ProgressCard tasks={work} lessons={list} />
           <section className="panel notes">
             <h2>Личные заметки</h2>

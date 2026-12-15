@@ -14,6 +14,8 @@ import './call-inputs.css';
 import './groups.css';
 import './theme.css';
 import './quick.css';
+import './income.css';
+import './rates.css';
 import { themeColors, themeInit } from '@/lib/theme';
 import { ThemeSync } from '@/components/theme';
 

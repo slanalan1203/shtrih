@@ -8,6 +8,7 @@ import { Prisma } from '../generated/prisma/client';
 import { groupIds, groupRef, resolveClass, classPairs, enrolled, classList, showLesson } from './groups';
 import { lockLesson, teacher, lessonFor } from './access';
 import { closeQuick } from './quick';
+import { recordCompletion, resetAttendance } from './income';
 import { clearReminders, scheduleNotice } from './reminders';
 import { phase } from '../lib/lesson-time';
 import { localSchedule, overlaps } from '../lib/time';
@@ -135,7 +136,8 @@ export function lessonRouter(events: Events) {
           data: { status: 'DONE', finishedAt: new Date() },
         });
         await closeQuick(tx, lessonId);
-        return { lesson: updated, students: [] };
+        const hasIncome = await recordCompletion(tx, lessonId, me.id);
+        return { lesson: updated, students: [], hasIncome };
       }
       const time = phase(lesson, Date.now());
       const planned = lesson.status === 'PLANNED' || time === 'future';
@@ -153,6 +155,8 @@ export function lessonRouter(events: Events) {
           requireThat(planned, 409, 'Можно перенести только запланированный урок.');
           const dates = localSchedule(input.startsAt, me.timezone);
           requireThat(dates, 400, invalidTime);
+          if (dates[0].getTime() !== lesson.startsAt.getTime() || input.duration !== lesson.duration)
+            await resetAttendance(tx, lessonId);
           await ensureSlot(tx, me.id, students, dates, input.duration, lesson.id);
           update = {
             status: 'PLANNED' as const,
@@ -165,6 +169,7 @@ export function lessonRouter(events: Events) {
         }
         case 'cancel':
           requireThat(planned, 409, 'Остановите и завершите активный урок.');
+          await resetAttendance(tx, lessonId);
           update = { status: 'CANCELLED' as const };
           text = 'Отменено занятие';
           break;
@@ -179,6 +184,7 @@ export function lessonRouter(events: Events) {
       }
       const updated = await tx.lesson.update({ where: { id: lesson.id }, data: update });
       if (input.action === 'finish') {
+        await recordCompletion(tx, lessonId, me.id);
         await clearReminders(tx, lesson.id);
         await tx.notice.createMany({
           data: students.map((userId) => ({
@@ -196,7 +202,7 @@ export function lessonRouter(events: Events) {
           text,
         );
       }
-      return { lesson: updated, students };
+      return { lesson: updated, students, hasIncome: input.action === 'finish' ? true : undefined };
     });
     if (!result) {
       res.json({ id: lessonId, started: false });
@@ -204,7 +210,7 @@ export function lessonRouter(events: Events) {
     }
     events.refresh([me.id, ...result.students]);
     events.status(lessonId, result.lesson.status);
-    res.json({ id: lessonId, status: result.lesson.status });
+    res.json({ id: lessonId, status: result.lesson.status, hasIncome: result.hasIncome });
   });
   r.get('/rooms/:id', async (req, res) => {
     const me = actor(res);

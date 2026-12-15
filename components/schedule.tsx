@@ -12,6 +12,7 @@ import {
   Globe2,
   PenLine,
   Repeat,
+  Wallet,
 } from 'lucide-react';
 import { attends, classNameOf } from '@/lib/groups';
 import { LessonAudience, Names, audienceInput, type Audience } from './groups';
@@ -94,6 +95,12 @@ export function LessonForm({
     chosen: groups.find((g) => g.id === groupId),
     ids: pairId ? [pairId] : [],
   }));
+  const selectedIds =
+    recipients.mode === 'single' ? [recipients.one] : (recipients.chosen?.pairIds ?? recipients.ids);
+  const durations = new Set(
+    selectedIds.map((key) => pairs.find((p) => p.id === key)?.rate?.minutes ?? 60),
+  );
+  const suggested = durations.size === 1 ? [...durations][0] : 60;
   const invalid =
     !existing &&
     recipients.mode === 'group' &&
@@ -163,11 +170,19 @@ export function LessonForm({
             <input name="time" type="time" defaultValue={fieldTime(start).slice(-5)} required />
           </Field>
         </div>
-        <Field label="Продолжительность, мин">
+        <Field
+          label="Продолжительность, мин"
+          hint={
+            !existing && durations.size > 1
+              ? 'У учеников разная длительность. Укажите общее время группы.'
+              : undefined
+          }
+        >
           <input
             type="number"
             name="duration"
-            defaultValue={existing?.duration ?? 60}
+            key={existing?.id ?? selectedIds.join(',')}
+            defaultValue={existing?.duration ?? suggested}
             min={10}
             max={300}
             required
@@ -289,6 +304,11 @@ function LessonDetail({ lesson: l, close }: { lesson: Lesson; close: () => void 
         <>
           {active(l) && (
             <ModeChoices callTaken={l.myCallOpen} onChoose={(mode) => go(lessonPath(l.id, mode))} />
+          )}
+          {teacher && l.status !== 'CANCELLED' && (l.status === 'DONE' || time === 'past') && (
+            <Button variant="soft" onClick={() => go('/income/' + l.id)}>
+              <Wallet /> Учёт занятия
+            </Button>
           )}
           {((teacher && canEdit) || l.status === 'DONE') && (
             <div className="actions">

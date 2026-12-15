@@ -279,10 +279,10 @@ export async function closeQuick(tx: Tx, lessonId: string) {
 export async function expireQuick(events: Events) {
   const expired = await db.quickLesson.findMany({
     where: { expiresAt: { lte: new Date() }, ...live },
-    select: { lessonId: true },
+    select: { lessonId: true, lesson: { select: { pair: { select: { teacherId: true } } } } },
     take: 50,
   });
-  for (const { lessonId } of expired) {
+  for (const { lessonId, lesson } of expired) {
     const changed = await db.$transaction(async (tx) => {
       const result = await tx.lesson.updateMany({
         where: { id: lessonId, status: 'LIVE' },
@@ -292,6 +292,9 @@ export async function expireQuick(events: Events) {
       await closeQuick(tx, lessonId);
       return true;
     });
-    if (changed) events.status(lessonId, 'DONE');
+    if (changed) {
+      events.status(lessonId, 'DONE');
+      events.refresh([lesson.pair.teacherId]);
+    }
   }
 }
