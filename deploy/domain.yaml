@@ -1,0 +1,5 @@
+services:
+  proxy:
+    volumes:
+      - /etc/letsencrypt/live/shtrih-site:/etc/letsencrypt/live/shtrih-site:ro
+      - /etc/letsencrypt/archive/shtrih-site:/etc/letsencrypt/archive/shtrih-site:ro

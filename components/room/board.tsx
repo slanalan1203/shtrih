@@ -1,0 +1,1494 @@
+'use client';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Circle,
+  Download,
+  Hand,
+  ImagePlus,
+  ClipboardPaste,
+  Maximize2,
+  Minus,
+  MousePointer2,
+  Pencil,
+  PenTool,
+  Plus,
+  Redo2,
+  Square,
+  Shapes,
+  Type,
+  Undo2,
+  Eraser,
+  Trash2,
+  Check,
+  Palette,
+  X,
+} from 'lucide-react';
+import {
+  colors,
+  translated,
+  type BoardRecord,
+  type BoardTool,
+  type Point,
+  type Shape,
+} from '@/lib/board';
+import { messageOf } from '@/lib/http';
+import { inkPoint } from '@/lib/ink';
+import { LiveInk } from './live-ink';
+import { coalesced, listenForBoardInput, type BoardPointer } from './board-input';
+import { Fingers } from './fingers';
+import {
+  capture,
+  extent,
+  enclosed,
+  Frame,
+  BoardBubble,
+  rectangle,
+  type Box,
+  type Members,
+} from './selection';
+import { PencilSettings, usePencil, usePencilActions } from './pencil';
+import { usePencilKit } from './pencil-kit';
+import { useImages } from './use-images';
+import { corners, resizeImage, type Corner } from './image-geometry';
+import { IconButton, cn } from '../ui';
+import { Drawing, DrawingBatch, magnify, world, type View } from './drawing';
+import { fitView, visibleArea, sharedArea, centerArea } from './viewport';
+import { listenForNavigation } from './navigation';
+import { downloadBoard } from './export';
+import type { Classroom, RoomState } from './session';
+
+const tools = [
+  ['select', 'Выделить', MousePointer2, 'V'],
+  ['pan', 'Перемещение', Hand, 'H'],
+  ['pen', 'Карандаш', Pencil, 'P'],
+  ['text', 'Текст', Type, 'T'],
+  ['rect', 'Прямоугольник', Square, 'R'],
+  ['ellipse', 'Эллипс', Circle, 'O'],
+  ['line', 'Линия', Minus, 'L'],
+  ['arrow', 'Стрелка', ArrowUpRight, 'A'],
+  ['erase', 'Ластик', Eraser, 'E'],
+] as const;
+type Draft = { key: string; shape: Shape; version?: string };
+type Drag = {
+  kind: 'pan' | 'draw' | 'move' | 'resize' | 'erase' | 'text' | 'marquee';
+  members?: Members;
+  additive?: boolean;
+  pendingErase?: string;
+  holdDistance?: number;
+  corner?: Corner;
+  start: Point;
+  view: View;
+  id: number;
+  draft?: Draft;
+  original?: Shape;
+  origin: Point;
+};
+type Writer = Point & {
+  key: string;
+  text: string;
+  version?: string;
+  color: (typeof colors)[number];
+  size: number;
+};
+type Props = {
+  room: Classroom;
+  state: RoomState;
+  lessonId: string;
+  title: string;
+  peer: string;
+  concealed: boolean;
+  readOnly: boolean;
+  setUploading: (n: number) => void;
+};
+const shapeTools: BoardTool[] = ['line', 'arrow', 'ellipse', 'rect'];
+const noSelection: Members = new Map();
+const uid = () => crypto.randomUUID();
+function round(n: number) {
+  return Math.round(n * 10) / 10;
+}
+function objectAt(target: EventTarget | null) {
+  return target instanceof Element
+    ? (target.closest('[data-shape-id]')?.getAttribute('data-shape-id') ?? null)
+    : null;
+}
+
+export function Board({ room, state, lessonId, title, peer, readOnly, setUploading, concealed }: Props) {
+  const svg = useRef<SVGSVGElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const textInput = useRef<HTMLTextAreaElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
+  const [tool, changeTool] = useState<BoardTool>(readOnly ? 'pan' : 'pen');
+  const currentTool = useRef<BoardTool>(readOnly ? 'pan' : 'pen');
+  const previousTool = useRef<BoardTool>('pen');
+  const pencil = usePencil();
+  const { setSettings } = pencil;
+  // Counts stay on this board instance and don't cause any renders while writing.
+  const penCheck = useRef({ contacts: 0, strokes: 0 });
+  const checkPen = useCallback((reset = false) => {
+    if (reset) penCheck.current = { contacts: 0, strokes: 0 };
+    return { ...penCheck.current };
+  }, []);
+  const setTool = useCallback(
+    (next: BoardTool) => {
+      if (next !== currentTool.current) previousTool.current = currentTool.current;
+      currentTool.current = next;
+      changeTool(next);
+      setSettings(false);
+    },
+    [setSettings],
+  );
+  const [color, setColor] = useState<(typeof colors)[number]>(colors[0]);
+  const [width, setWidth] = useState(3);
+  const [palette, setPalette] = useState(false);
+  const [paletteAt, setPaletteAt] = useState<Point | null>(null);
+  const [chosen, choose] = useState<Members>(noSelection);
+  const members = useMemo(
+    () =>
+      chosen.size
+        ? new Map([...chosen].filter(([key, member]) => state.board.get(key)?.v === member.version))
+        : noSelection,
+    [chosen, state.board],
+  );
+  const selected = members.size === 1 ? [...members.keys()][0] : '';
+  const select = useCallback(
+    (key: string) => choose(key ? capture(room.read().board, [key]) : noSelection),
+    [room],
+  );
+  const deleteChosen = useCallback(() => {
+    if (!members.size || readOnly) return;
+    room.editMany([...members].map(([key, { version }]) => ({ key, version, next: null })));
+    select('');
+  }, [members, room, readOnly, select]);
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [insertAt, setInsertAt] = useState<Point | null>(null);
+  const [shapesOpen, setShapesOpen] = useState(false);
+  const [nativePaste, setNativePaste] = useState(false);
+  const atPixel = (p: Point) => ({ x: p.x * view.scale + view.x, y: p.y * view.scale + view.y });
+  const [writer, write] = useState<Writer | null>(null);
+  const [draft, assignDraft] = useState<Draft | null>(null);
+  const [liveInk] = useState(() => new LiveInk());
+  const setDraft = useCallback(
+    (value: Draft | null) => {
+      if (!value) liveInk.clear();
+      assignDraft(value);
+    },
+    [liveInk],
+  );
+  const [error, setError] = useState('');
+  const images = useImages({
+    svg,
+    view,
+    room,
+    lessonId,
+    readOnly,
+    setUploading,
+    setError,
+    pasteAt: insertAt ? atPixel(insertAt) : undefined,
+    onBlocked(target) {
+      setPalette(false);
+      setInsertAt(world(target, view));
+      setNativePaste(true);
+    },
+    onText(value, target) {
+      if (!svg.current || readOnly) return;
+      const text = value.replace(/\r\n?/g, '\n').trim();
+      if (!text || text.length > 1400) return setError('Вставьте от 1 до 1400 символов за раз.');
+      const area = visibleArea(svg.current);
+      const size = 18 + width * 2;
+      const origin = target ?? {
+        x:
+          area.left +
+          Math.min(
+            area.availableWidth / 3,
+            Math.max(0, (area.availableWidth - text.length * size * 0.6 * view.scale) / 2),
+          ),
+        y: area.top + area.availableHeight * 0.4,
+      };
+      const key = uid();
+      room.edit(key, { type: 'text', ...world(origin, view), text, size, width: 1, color });
+      setError('');
+      setInsertAt(null);
+      setPalette(false);
+      setTool('select');
+      select(key);
+    },
+    onAdded(key) {
+      setInsertAt(null);
+      select(key);
+      setPalette(false);
+      setTool('select');
+    },
+  });
+  const pickImage = images.pick;
+  const [exporting, setExporting] = useState(false);
+  async function savePNG() {
+    if (!svg.current || exporting) return;
+    setExporting(true);
+    setError('');
+    try {
+      await downloadBoard(svg.current, title);
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+  const drag = useRef<Drag | null>(null);
+  const space = useRef(false);
+  const lastCursor = useRef(0);
+  const fingers = useRef(new Fingers());
+  const penId = useRef<number | null>(null);
+  const penTip = useRef<HTMLDivElement>(null);
+  const lastPen = useRef<Point | null>(null);
+  const hold = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hold.current), []);
+  function openInsert(position: Point, key: string | null) {
+    setSettings(false);
+    setShapesOpen(false);
+    setNativePaste(false);
+    setPalette(false);
+    setError('');
+    if (key) {
+      if (!members.has(key)) select(key);
+      setTool('select');
+    } else select('');
+    setInsertAt(position);
+  }
+  function quickPalette(point: Point) {
+    setInsertAt(null);
+    setShapesOpen(false);
+    const canvas = svg.current!;
+    setSettings(false);
+    const area = visibleArea(canvas);
+    const x = area.availableWidth < 252 ? 8 : area.left;
+    const y = area.availableHeight < 194 ? 8 : area.top;
+    const right = area.availableWidth < 252 ? canvas.clientWidth - 8 : area.left + area.availableWidth;
+    const bottom =
+      area.availableHeight < 194 ? canvas.clientHeight - 8 : area.top + area.availableHeight;
+    const beside = point.x + 267 <= right ? point.x + 15 : point.x - 267;
+    setPaletteAt({
+      x: Math.max(x, Math.min(beside, right - 252)),
+      y: Math.max(y, Math.min(point.y - 97, bottom - 194)),
+    });
+    setPalette(true);
+  }
+  useEffect(() => {
+    if (!paletteAt || !palette || !svg.current) return;
+    const canvas = svg.current;
+    const { clientWidth, clientHeight } = canvas;
+    const observer = new ResizeObserver(() => {
+      if (canvas.clientWidth !== clientWidth || canvas.clientHeight !== clientHeight) setPalette(false);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [paletteAt, palette]);
+  function switchTool(action: 'eraser' | 'previous') {
+    const active = currentTool.current;
+    const last = previousTool.current === active ? 'pen' : previousTool.current;
+    setInsertAt(null);
+    setShapesOpen(false);
+    setTool(action === 'eraser' && active !== 'erase' ? 'erase' : last);
+    select('');
+    setPalette(false);
+  }
+  usePencilActions((action, position) => {
+    if (
+      concealed ||
+      readOnly ||
+      (drag.current && drag.current.kind !== 'pan' && action !== 'eraser' && action !== 'previous') ||
+      writer ||
+      document.querySelector('[role=dialog]') ||
+      document.activeElement?.closest('input,textarea,[contenteditable]')
+    )
+      return;
+    pencil.detect();
+    if (action === 'eraser' || action === 'previous') return switchTool(action);
+    select('');
+    if (palette) setPalette(false);
+    else quickPalette(position ? relative(position.x, position.y) : lastPen.current || middle());
+  });
+  const isPan = tool === 'pan' || readOnly;
+  const items = useMemo(() => {
+    const groups: [string, BoardRecord][][] = [];
+    for (const entry of state.board) {
+      if (!entry[1].value) continue;
+      if (!groups.length || groups[groups.length - 1].length === 64) groups.push([]);
+      groups[groups.length - 1].push(entry);
+    }
+    return groups;
+  }, [state.board]);
+  const writerKey = writer?.key;
+  useEffect(() => {
+    if (!writerKey) return;
+    const frame = requestAnimationFrame(() => textInput.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [writerKey]);
+  function relative(x: number, y: number) {
+    const rect = svg.current!.getBoundingClientRect();
+    return { x: x - rect.left, y: y - rect.top };
+  }
+  function middle() {
+    return { x: svg.current!.clientWidth / 2, y: svg.current!.clientHeight / 2 };
+  }
+  function zoom(factor: number) {
+    setView((v) => magnify(middle(), v, factor));
+  }
+  function fit() {
+    if (svg.current) setView(fitView(svg.current));
+  }
+  useEffect(() => {
+    const canvas = svg.current;
+    if (!canvas || readOnly || !state.paired || state.device !== 'board') return;
+    let timer: number;
+    const publish = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => room.shareArea(sharedArea(canvas, view)), 85);
+    };
+    const resize = new ResizeObserver(publish);
+    resize.observe(canvas);
+    publish();
+    return () => {
+      clearTimeout(timer);
+      resize.disconnect();
+    };
+  }, [room, readOnly, state.paired, state.device, view]);
+  const wasHidden = useRef(concealed);
+  useEffect(() => {
+    const returning = wasHidden.current && !concealed;
+    wasHidden.current = concealed;
+    if (!returning || readOnly || !state.paired) return;
+    const frame = requestAnimationFrame(() => {
+      if (!svg.current || drag.current) return;
+      setView(room.tabletArea ? centerArea(svg.current, room.tabletArea) : fitView(svg.current));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [concealed, room, readOnly, state.paired]);
+  const initialView = useRef(false);
+  useEffect(() => {
+    if (initialView.current || !state.online) return;
+    const frame = requestAnimationFrame(() => {
+      initialView.current = true;
+      if (!drag.current) fit();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state.online]);
+  useEffect(
+    () =>
+      listenForNavigation(
+        svg.current!,
+        setView,
+        () => fingers.current.multiple || penId.current !== null,
+      ),
+    [],
+  );
+  // On interruption keep only real pen samples. A cancelled tap, an attempted
+  // pinch or a palm must never commit a dot or a line to the cancel coordinates.
+  const preservePenStroke = useCallback(() => {
+    const d = drag.current;
+    if (
+      d &&
+      d.id === penId.current &&
+      d.kind === 'draw' &&
+      d.draft?.shape.type === 'pen' &&
+      d.draft.shape.points.length > 1
+    ) {
+      room.edit(d.draft.key, d.draft.shape);
+      if (room.read().board.has(d.draft.key)) penCheck.current.strokes++;
+    }
+  }, [room]);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (
+        concealed ||
+        (e.target as HTMLElement)?.closest('textarea,input,select,[role=dialog],[contenteditable]') ||
+        document.querySelector('[role=dialog]')
+      )
+        return;
+      if (e.code === 'Space' && !(e.target as HTMLElement)?.closest('button')) {
+        e.preventDefault();
+        space.current = true;
+      }
+      if (e.key === 'Escape') {
+        setSettings(false);
+        setPalette(false);
+        select('');
+        setDraft(null);
+        setInsertAt(null);
+        setShapesOpen(false);
+        setMarquee(null);
+        window.clearTimeout(hold.current);
+        fingers.current.reset();
+        penId.current = null;
+        drag.current = null;
+        room.cursor(null);
+      }
+      if (readOnly) return;
+      if (e.metaKey || e.ctrlKey) {
+        if (e.code === 'KeyZ') {
+          e.preventDefault();
+          if (e.shiftKey) room.redo();
+          else room.undo();
+        }
+        if (e.code === 'KeyY') {
+          e.preventDefault();
+          room.redo();
+        }
+        return;
+      }
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        members.size &&
+        currentTool.current === 'select'
+      ) {
+        e.preventDefault();
+        deleteChosen();
+      }
+      if (e.code === 'KeyI' && !e.repeat && state.online) pickImage(imageInput.current);
+      const option = tools.find((t) => e.code === 'Key' + t[3]);
+      if (option) {
+        setTool(option[0]);
+        select('');
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Space') space.current = false;
+    };
+    const blur = () => {
+      space.current = false;
+      window.clearTimeout(hold.current);
+      preservePenStroke();
+      if (drag.current) room.cursor(null);
+      fingers.current.reset();
+      penId.current = null;
+      drag.current = null;
+      setMarquee(null);
+      setDraft(null);
+      if (penTip.current) penTip.current.hidden = true;
+    };
+    const hide = () => {
+      if (document.hidden) blur();
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [
+    concealed,
+    readOnly,
+    room,
+    select,
+    members,
+    deleteChosen,
+    state.online,
+    setTool,
+    setSettings,
+    pickImage,
+    setDraft,
+    preservePenStroke,
+  ]);
+  function begin(e: BoardPointer) {
+    const tool = currentTool.current;
+    const pen = e.pointerType === 'pen';
+    const finger = e.pointerType === 'touch';
+    const erasing = pen && (e.button === 5 || (e.buttons & 32) !== 0);
+    if (e.button !== 0 && e.button !== 1 && !erasing) return;
+    // A broad fingertip can have a larger contact patch than a palm. Track every
+    // finger for pinches, except while a pen stroke owns the canvas.
+    if (!pen && penId.current !== null) return;
+    if (insertAt && finger) {
+      setInsertAt(null);
+      return;
+    }
+    if (pen) {
+      window.clearTimeout(hold.current);
+      preservePenStroke();
+      penId.current = null;
+      pencil.detect();
+      if (penTip.current) penTip.current.hidden = true;
+      fingers.current.reset();
+      drag.current = null;
+      setDraft(null);
+    }
+    setSettings(false);
+    setInsertAt(null);
+    setShapesOpen(false);
+    setMarquee(null);
+    if (writer) {
+      finishText();
+      return;
+    }
+    setPalette(false);
+    setError('');
+    const local = relative(e.clientX, e.clientY);
+    const p = world(local, view);
+    const corner = (e.target as Element)
+      .closest('[data-resize]')
+      ?.getAttribute('data-resize') as Corner | null;
+    const el = corner ? selected : objectAt(e.target);
+    if (e.isTrusted) {
+      try {
+        svg.current!.setPointerCapture(e.pointerId);
+      } catch (error) {
+        // Very short contacts can already be released before capture is requested.
+        if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
+      }
+    }
+    if (!pen && document.activeElement !== svg.current) svg.current!.focus({ preventScroll: true });
+    else if (
+      pen &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches('textarea,input,[contenteditable]')
+    )
+      document.activeElement.blur();
+    if (pen) {
+      penId.current = e.pointerId;
+      lastPen.current = local;
+    }
+    if (finger) {
+      fingers.current.begin(e.pointerId, local, view);
+      if (fingers.current.multiple) {
+        window.clearTimeout(hold.current);
+        drag.current = null;
+        setDraft(null);
+        room.cursor(null);
+        return;
+      }
+    }
+    if (finger && !readOnly && !corner) {
+      // Wait only for a stationary finger. Normal strokes draw immediately.
+      const id = e.pointerId;
+      window.clearTimeout(hold.current);
+      hold.current = window.setTimeout(() => {
+        if (
+          !svg.current ||
+          !fingers.current.has(id) ||
+          fingers.current.multiple ||
+          !fingers.current.stationary ||
+          penId.current !== null
+        )
+          return;
+        fingers.current.reset();
+        drag.current = null;
+        setDraft(null);
+        setMarquee(null);
+        room.cursor(null);
+        openInsert(p, el);
+      }, 510);
+    }
+    const base = {
+      view,
+      start: p,
+      id: e.pointerId,
+      origin: { x: e.clientX - local.x, y: e.clientY - local.y },
+    };
+    if (tool === 'pan' || readOnly || space.current || e.button === 1 || (finger && pencil.prefs.only)) {
+      drag.current = { ...base, kind: 'pan', start: local };
+      return;
+    }
+    if (tool === 'erase' || erasing) {
+      if (el && !finger) room.edit(el, null);
+      drag.current = { ...base, kind: 'erase', pendingErase: finger && el ? el : undefined };
+      return;
+    }
+    const original = el ? state.board.get(el)?.value : null;
+    if (tool === 'select') {
+      if (!el || !original) {
+        if (!e.shiftKey) select('');
+        drag.current = { ...base, kind: 'marquee', additive: e.shiftKey };
+        return;
+      }
+      if (e.shiftKey && !corner) {
+        const updated = new Map(members);
+        if (updated.has(el)) updated.delete(el);
+        else updated.set(el, { shape: original, version: state.board.get(el)!.v });
+        choose(updated);
+        return;
+      }
+      const group = members.has(el) ? members : capture(state.board, [el]);
+      choose(group);
+      drag.current = {
+        ...base,
+        kind: corner ? 'resize' : 'move',
+        corner: corner || undefined,
+        members: group,
+        original,
+        draft: { key: el, shape: original, version: state.board.get(el)?.v },
+      };
+      return;
+    }
+    select('');
+    if (tool === 'text') {
+      if (finger) drag.current = { ...base, kind: 'text' };
+      else write({ ...p, key: uid(), text: '', color, size: 18 + width * 2 });
+      return;
+    }
+    const style = { x: round(p.x), y: round(p.y), color, width };
+    if (tool === 'image') return;
+    const shape: Shape =
+      tool === 'pen'
+        ? { ...style, type: 'pen', points: [inkPoint(0, 0, e, pen && pencil.prefs.pressure)] }
+        : { ...style, type: tool, w: 0, h: 0 };
+    const draft = { key: uid(), shape };
+    const stroke: Drag = { ...base, kind: 'draw', draft, holdDistance: 0 };
+    drag.current = stroke;
+    if (pen && shape.type === 'pen') penCheck.current.contacts++;
+    if (shape.type === 'pen') {
+      liveInk.draw(shape);
+      room.writing();
+    } else setDraft(draft);
+    if (pen && pencil.prefs.hold && tool === 'pen') {
+      window.clearTimeout(hold.current);
+      hold.current = window.setTimeout(() => {
+        if (drag.current !== stroke || !svg.current) return;
+        drag.current = null;
+        setDraft(null);
+        room.cursor(null);
+        quickPalette(local);
+      }, 510);
+    }
+  }
+  function move(e: BoardPointer) {
+    if (penId.current !== null && penId.current !== e.pointerId) return;
+    if (e.pointerType === 'touch' && !fingers.current.has(e.pointerId)) return;
+    const active = drag.current;
+    const origin = active?.id === e.pointerId && active.kind === 'draw' ? active.origin : null;
+    const local = origin
+      ? { x: e.clientX - origin.x, y: e.clientY - origin.y }
+      : relative(e.clientX, e.clientY);
+    if (e.pointerType === 'touch') {
+      const next = fingers.current.move(e.pointerId, local);
+      if (!fingers.current.stationary) window.clearTimeout(hold.current);
+      if (next) setView(next);
+      if (fingers.current.multiple) return;
+    }
+    if (e.pointerType === 'pen' && e.type === 'pointermove') {
+      lastPen.current = local;
+      const hover = penTip.current;
+      if (hover) {
+        hover.hidden =
+          !!e.buttons || !pencil.prefs.hover || readOnly || (tool !== 'pen' && tool !== 'erase');
+        if (!hover.hidden)
+          hover.style.transform = 'translate(' + local.x + 'px,' + local.y + 'px) translate(-50%, -50%)';
+      }
+    }
+    const d = active,
+      p = world(local, origin ? active!.view : view);
+    if (d && d.id === e.pointerId) {
+      if (d.kind === 'marquee') {
+        setMarquee(rectangle(d.start, p));
+        return;
+      }
+      if (d.kind === 'pan') {
+        if (e.pointerType === 'touch' && pencil.prefs.only && fingers.current.stationary) return;
+        setView({ ...d.view, x: d.view.x + local.x - d.start.x, y: d.view.y + local.y - d.start.y });
+        return;
+      }
+      if (d.kind === 'erase') {
+        if (d.pendingErase && Math.hypot(p.x - d.start.x, p.y - d.start.y) * view.scale < 6) return;
+        if (d.pendingErase) {
+          room.edit(d.pendingErase, null);
+          d.pendingErase = undefined;
+        }
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        if (svg.current?.contains(target)) {
+          const key = objectAt(target);
+          if (key && state.board.get(key)?.value) room.edit(key, null);
+        }
+      }
+      if (d.draft) {
+        const s = d.draft.shape;
+        let x = round(p.x - d.start.x),
+          y = round(p.y - d.start.y);
+        if (d.corner && d.original?.type === 'image')
+          d.draft.shape = resizeImage(d.original, d.corner, x, y, d.view.scale);
+        else if (d.original) d.draft.shape = translated(d.original, { x, y });
+        else if (s.type === 'pen') {
+          // This private buffer only becomes immutable once the pointer is lifted.
+          const points = s.points;
+          const events =
+            e.type === 'pointermove' && (e.pointerType === 'pen' || e.pointerType === 'touch')
+              ? coalesced(e)
+              : [];
+          const pressure = s.points[0].length === 3;
+          let changed = false;
+          // A coalesced event is a summary. Replaying it after its own samples can
+          // briefly reverse direction on a curve and make a spike at the tip.
+          for (const sample of events.length ? events : [e]) {
+            const a =
+              sample === e
+                ? p
+                : world({ x: sample.clientX - d.origin.x, y: sample.clientY - d.origin.y }, d.view);
+            const sx = round(a.x - d.start.x),
+              sy = round(a.y - d.start.y);
+            const last = points.at(-1)!;
+            const distance = Math.hypot(last[0] - sx, last[1] - sy) * d.view.scale;
+            if (distance <= 0.35) continue;
+            changed = true;
+            // The summary of a tiny loop may be right back at its starting point.
+            if (d.holdDistance !== undefined) {
+              d.holdDistance += distance;
+              if (d.holdDistance > 10 || Math.hypot(sx, sy) * d.view.scale > 4) {
+                window.clearTimeout(hold.current);
+                d.holdDistance = undefined;
+              }
+            }
+            if (points.length >= 3000) {
+              room.edit(d.draft.key, { ...s, ...d.start, points: [...points] });
+              d.start = { x: d.start.x + last[0], y: d.start.y + last[1] };
+              d.draft.key = uid();
+              points.length = 0;
+              points.push(last.length === 3 ? [0, 0, last[2]] : [0, 0]);
+            }
+            const dx = round(a.x - d.start.x),
+              dy = round(a.y - d.start.y);
+            // pointerup reports zero force. Keep the final measured thickness.
+            points.push(
+              (e.type === 'pointerup' || sample.pressure === 0) && last.length === 3
+                ? [dx, dy, last[2]]
+                : inkPoint(dx, dy, sample, pressure),
+            );
+          }
+          if (changed) {
+            s.x = d.start.x;
+            s.y = d.start.y;
+            if (e.type === 'pointermove') {
+              const tip = e.prediction;
+              liveInk.draw(
+                s,
+                tip && {
+                  x: (tip.clientX - d.origin.x - d.view.x) / d.view.scale - s.x,
+                  y: (tip.clientY - d.origin.y - d.view.y) / d.view.scale - s.y,
+                },
+                d.view.scale,
+              );
+            }
+          }
+        } else if ('w' in s) {
+          if (e.shiftKey) {
+            if (s.type === 'line' || s.type === 'arrow') {
+              if (Math.abs(x) > Math.abs(y)) y = 0;
+              else x = 0;
+            } else y = Math.abs(x) * (Math.sign(y) || 1);
+          }
+          d.draft.shape = { ...s, w: x, h: y };
+        }
+        if (d.original || s.type !== 'pen') setDraft({ ...d.draft });
+      }
+    }
+    if (e.type === 'pointermove' && !readOnly && performance.now() - lastCursor.current > 34) {
+      lastCursor.current = performance.now();
+      room.cursor({ ...p, preview: d?.kind === 'draw' ? d.draft?.shape : null });
+    }
+  }
+  function end(e: BoardPointer, cancel = false) {
+    const d = drag.current;
+    // WebKit can omit pointerType when cancelling a contact.
+    const pen = penId.current === e.pointerId;
+    const finger = fingers.current.has(e.pointerId);
+    if (!pen && !finger && d?.id !== e.pointerId) return;
+    // A rapid stroke may consist entirely of down and up, with no move events.
+    if (
+      !cancel &&
+      d?.id === e.pointerId &&
+      (d.kind === 'draw' || d.kind === 'move' || d.kind === 'resize') &&
+      (finger || pen)
+    )
+      move(e);
+    if (pen) {
+      window.clearTimeout(hold.current);
+      if (cancel) preservePenStroke();
+      penId.current = null;
+    }
+    if (finger) {
+      window.clearTimeout(hold.current);
+      if (!cancel && fingers.current.stationary)
+        fingers.current.move(e.pointerId, relative(e.clientX, e.clientY));
+      const action = fingers.current.end(
+        e.pointerId,
+        cancel,
+        !readOnly && pencil.prefs.only && pencil.prefs.doubleTap,
+      );
+      if (action === 'eraser') switchTool(action);
+      else if (action && !readOnly && pencil.prefs.history) room[action]();
+    }
+    if (!d || d.id !== e.pointerId) return;
+    if (d.kind === 'marquee') {
+      if (!cancel) {
+        const box = rectangle(d.start, world(relative(e.clientX, e.clientY), d.view));
+        const matched = capture(state.board, enclosed(state.board, box, d.view.scale));
+        choose(d.additive ? new Map([...members, ...matched]) : matched);
+      }
+      setMarquee(null);
+    }
+    if (!cancel && d.pendingErase && state.board.get(d.pendingErase)?.value)
+      room.edit(d.pendingErase, null);
+    if (!cancel && d.kind === 'text')
+      write({ ...d.start, key: uid(), text: '', color, size: 18 + width * 2 });
+    if (!cancel && d.draft) {
+      const { key, shape } = d.draft;
+      if (
+        d.original
+          ? d.original.x !== shape.x ||
+            d.original.y !== shape.y ||
+            (d.original.type === 'image' && shape.type === 'image' && d.original.w !== shape.w)
+          : !('w' in shape) || Math.hypot(shape.w, shape.h) > 2
+      ) {
+        if (d.members && d.original) {
+          const delta = { x: shape.x - d.original.x, y: shape.y - d.original.y };
+          room.editMany(
+            [...d.members].map(([id, m]) => ({
+              key: id,
+              version: m.version,
+              next: id === key ? shape : translated(m.shape, delta),
+            })),
+          );
+          choose(capture(room.read().board, d.members.keys()));
+        } else {
+          room.edit(key, shape, d.draft.version);
+          if (pen && !d.original && shape.type === 'pen' && room.read().board.has(key))
+            penCheck.current.strokes++;
+        }
+      }
+    }
+    drag.current = null;
+    setDraft(null);
+    room.cursor(null);
+  }
+
+  // Capture is only a routing aid. In particular a late lostpointercapture
+  // can refer to an earlier stroke with the same id. Follow the actual contact
+  // through its release, including a release outside the SVG after a transfer.
+  const acceptsInk = useEffectEvent(
+    () => !readOnly && !concealed && !writer && !space.current && currentTool.current === 'pen',
+  );
+  function route(e: BoardPointer) {
+    if (e.type === 'pointerdown') return begin(e);
+    if (e.type !== 'pointermove') return end(e, e.type === 'pointercancel');
+    const owns =
+      drag.current?.id === e.pointerId ||
+      penId.current === e.pointerId ||
+      fingers.current.has(e.pointerId);
+    if (!owns && !(e.target instanceof Node && svg.current?.contains(e.target))) return;
+    if (owns && e.isTrusted && !e.buttons && !e.pressure && e.pointerType === 'pen') return end(e, true);
+    move(e);
+  }
+  const routePointer = useEffectEvent(route);
+  useEffect(() => {
+    return listenForBoardInput(
+      svg.current!,
+      () => acceptsInk(),
+      (event) => routePointer(event),
+    );
+  }, []);
+  usePencilKit({
+    svg,
+    room,
+    lesson: lessonId,
+    board: state.board,
+    view,
+    color,
+    width,
+    pressure: pencil.prefs.pressure,
+    hover: pencil.prefs.hover,
+    enabled: pencil.prefs.kit && !concealed && !readOnly && !state.locked && !writer && tool === 'pen',
+    onTouch: route,
+    onBegin() {
+      window.clearTimeout(hold.current);
+      preservePenStroke();
+      penId.current = null;
+      penCheck.current.contacts++;
+      pencil.detect();
+      fingers.current.reset();
+      drag.current = null;
+      if (penTip.current) penTip.current.hidden = true;
+      setDraft(null);
+      setSettings(false);
+      setInsertAt(null);
+      setPalette(false);
+      setShapesOpen(false);
+      setMarquee(null);
+      setError('');
+      select('');
+    },
+    onLine() {
+      penCheck.current.strokes++;
+    },
+  });
+  function finishText() {
+    if (!writer) return;
+    if (writer.text.trim()) {
+      const { key, version, ...data } = writer;
+      room.edit(key, { type: 'text', ...data, width: 1, text: data.text.trim() }, version);
+    }
+    write(null);
+  }
+  const previews = Object.entries(state.cursors);
+  const selection =
+    selected && !readOnly && tool === 'select'
+      ? draft?.key === selected
+        ? draft.shape
+        : state.board.get(selected)?.value
+      : null;
+  const showSelection = tool === 'select' && !writer && !readOnly && !marquee;
+  const groupBox = showSelection && members.size ? extent(members) : null;
+  const moving = draft && members.get(draft.key);
+  const offset =
+    draft && moving ? { x: draft.shape.x - moving.shape.x, y: draft.shape.y - moving.shape.y } : null;
+  const offsetX = offset?.x,
+    offsetY = offset?.y;
+  const drawings = useMemo(
+    () =>
+      items.map((group, index) => (
+        <DrawingBatch
+          key={index}
+          items={group}
+          draft={draft?.key}
+          writer={writerKey}
+          selected={showSelection && members.size > 1 ? members : undefined}
+          dx={offsetX}
+          dy={offsetY}
+        />
+      )),
+    [items, draft?.key, writerKey, offsetX, offsetY, members, showSelection],
+  );
+  const grid = 24 * view.scale * Math.max(1, Math.ceil(0.5 / view.scale));
+  return (
+    <div className="board-wrap" inert={concealed} {...images.handlers}>
+      <svg
+        ref={svg}
+        tabIndex={0}
+        role="application"
+        aria-label="Интерактивная доска"
+        aria-description={
+          readOnly
+            ? undefined
+            : 'Вставьте изображение через ⌘V или Ctrl+V, перетащите на доску или нажмите I для выбора файла.'
+        }
+        data-testid="canvas"
+        className={'board-surface tool-' + (isPan ? 'pan' : tool)}
+        onPointerLeave={() => {
+          room.cursor(null);
+          if (penTip.current) penTip.current.hidden = true;
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (
+            !readOnly &&
+            !writer &&
+            !fingers.current.active &&
+            penId.current === null &&
+            e.button === 2
+          )
+            openInsert(world(relative(e.clientX, e.clientY), view), objectAt(e.target));
+        }}
+        onDoubleClick={(e) => {
+          if (readOnly || tool !== 'select') return;
+          // Pointer capture retargets the double-click to the canvas in Chromium.
+          const key = objectAt(document.elementFromPoint(e.clientX, e.clientY)) ?? objectAt(e.target);
+          const s = key && state.board.get(key)?.value;
+          if (key && s && s.type === 'text') write({ ...s, key, version: state.board.get(key)?.v });
+        }}
+      >
+        <defs>
+          <pattern
+            id="dot-grid"
+            patternUnits="userSpaceOnUse"
+            x={view.x % grid}
+            y={view.y % grid}
+            width={grid}
+            height={grid}
+          >
+            <circle cx="2" cy="2" r="1.05" fill="#dce1ed" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#dot-grid)" />
+        <g transform={'translate(' + view.x + ' ' + view.y + ') scale(' + view.scale + ')'}>
+          <g data-drawings="">{drawings}</g>
+          <path
+            ref={liveInk.attach}
+            data-live-ink=""
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+          {draft && <Drawing shape={draft.shape} />}
+          {marquee && <Frame box={marquee} scale={view.scale} active />}
+          {groupBox && selection?.type !== 'image' && (
+            <Frame
+              box={
+                offset ? { ...groupBox, x: groupBox.x + offset.x, y: groupBox.y + offset.y } : groupBox
+              }
+              scale={view.scale}
+            />
+          )}
+          {selection?.type === 'image' && (
+            <g className="image-selection" aria-hidden="true">
+              <rect
+                x={selection.x}
+                y={selection.y}
+                width={selection.w}
+                height={selection.h}
+                fill="none"
+                stroke="#4659ed"
+                strokeWidth={1.75}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+              />
+              {corners.map((corner) => {
+                const x = selection.x + (corner.endsWith('e') ? selection.w : 0);
+                const y = selection.y + (corner.startsWith('s') ? selection.h : 0);
+                return (
+                  <g
+                    key={corner}
+                    data-resize={corner}
+                    transform={'translate(' + x + ' ' + y + ') scale(' + 1 / view.scale + ')'}
+                    style={{
+                      cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
+                    }}
+                  >
+                    <title>Потяните за угол, чтобы изменить размер</title>
+                    <rect x={-13} y={-13} width={26} height={26} fill="transparent" />
+                    <rect
+                      x={-5}
+                      y={-5}
+                      width={10}
+                      height={10}
+                      rx={2.5}
+                      fill="white"
+                      stroke="#4659ed"
+                      strokeWidth={2}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+          )}
+          <g data-preview="" pointerEvents="none">
+            {[...state.pendingInk].map(([key, shape]) => (
+              <Drawing key={key} shape={shape} />
+            ))}
+            {previews.map(
+              ([source, cursor]) => cursor?.preview && <Drawing key={source} shape={cursor.preview} />,
+            )}
+          </g>
+        </g>
+      </svg>
+      <div
+        className="pen-tip"
+        hidden
+        aria-hidden="true"
+        ref={penTip}
+        style={{
+          color: tool === 'erase' ? '#d14150' : color,
+          width: tool === 'erase' ? 25 : Math.max(7, width * view.scale),
+        }}
+      />
+      {writer && (
+        <textarea
+          ref={textInput}
+          aria-label="Текст на доске"
+          maxLength={1400}
+          className="board-editor"
+          value={writer.text}
+          style={{
+            left: Math.max(8, Math.min(writer.x * view.scale + view.x, svg.current!.clientWidth - 210)),
+            top: Math.max(8, Math.min(writer.y * view.scale + view.y, svg.current!.clientHeight - 100)),
+            fontSize: Math.min(42, writer.size * view.scale),
+            color: writer.color,
+          }}
+          onChange={(e) => write({ ...writer, text: e.target.value })}
+          onBlur={finishText}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') write(null);
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              finishText();
+            }
+          }}
+        />
+      )}
+      {previews.map(
+        ([source, cursor]) =>
+          source !== 'own' &&
+          cursor && (
+            <div
+              key={source}
+              className="peer-cursor"
+              data-testid="peer-cursor"
+              style={{
+                transform:
+                  'translate(' +
+                  (cursor.x * view.scale + view.x) +
+                  'px,' +
+                  (cursor.y * view.scale + view.y) +
+                  'px)',
+              }}
+            >
+              <MousePointer2 size={22} fill="currentColor" />
+              <span>{peer.split(' ')[0]}</span>
+            </div>
+          ),
+      )}
+      {!readOnly && (
+        <>
+          {insertAt && (
+            <BoardBubble anchor={{ ...insertAt, w: 0, h: 0 }} view={view} label="Вставка на доску">
+              {nativePaste ? (
+                <textarea
+                  rows={1}
+                  aria-label="Вставить через меню устройства"
+                  placeholder="Удержите здесь → Вставить"
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    images.pasteData(e.clipboardData, atPixel(insertAt));
+                  }}
+                  onChange={(e) => {
+                    e.target.value = '';
+                  }}
+                />
+              ) : (
+                <>
+                  <button type="button" onClick={() => void images.fromClipboard(atPixel(insertAt))}>
+                    <ClipboardPaste size={17} />
+                    Вставить
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Добавить фото здесь"
+                    disabled={!state.online || !!images.progress}
+                    onClick={() => {
+                      images.pick(imageInput.current, atPixel(insertAt));
+                      setInsertAt(null);
+                    }}
+                  >
+                    <ImagePlus size={18} />
+                    <span>Фото</span>
+                  </button>
+                  {members.size > 0 && (
+                    <IconButton
+                      label="Удалить выделение"
+                      className="remove-selection"
+                      onClick={() => {
+                        deleteChosen();
+                        setInsertAt(null);
+                      }}
+                    >
+                      <Trash2 />
+                    </IconButton>
+                  )}
+                </>
+              )}
+              <IconButton label="Закрыть вставку" onClick={() => setInsertAt(null)}>
+                <X />
+              </IconButton>
+            </BoardBubble>
+          )}
+          {groupBox && !draft && !palette && !pencil.settings && !insertAt && !shapesOpen && (
+            <BoardBubble anchor={groupBox} view={view} label={'Выбрано объектов · ' + members.size}>
+              <button
+                type="button"
+                className="remove-selection"
+                aria-label={members.size === 1 ? 'Удалить объект' : 'Удалить выделенные объекты'}
+                onClick={deleteChosen}
+              >
+                <Trash2 size={17} />
+                <span className="delete-caption">Удалить</span>
+                {members.size > 1 && <span>{members.size}</span>}
+              </button>
+              <IconButton label="Снять выделение" onClick={() => select('')}>
+                <X />
+              </IconButton>
+            </BoardBubble>
+          )}
+          <div className="board-tools floating" role="toolbar" aria-label="Инструменты доски">
+            {tools.map(([key, title, Icon, shortcut]) => (
+              <IconButton
+                key={key}
+                label={title}
+                title={
+                  key === 'pan'
+                    ? 'Перемещение (H) или прокрутка двумя пальцами'
+                    : title + ' (' + shortcut + ')'
+                }
+                aria-pressed={tool === key}
+                className={cn(
+                  tool === key && 'is-tool',
+                  key === 'line' && 'line-icon',
+                  shapeTools.includes(key) && 'full-shape-tool',
+                )}
+                onClick={() => {
+                  setTool(key);
+                  setInsertAt(null);
+                  setShapesOpen(false);
+                  select('');
+                  setPalette(false);
+                }}
+              >
+                <Icon />
+              </IconButton>
+            ))}
+            <IconButton
+              className={cn('shapes-button', (shapesOpen || shapeTools.includes(tool)) && 'is-tool')}
+              label="Фигуры и линии"
+              aria-expanded={shapesOpen}
+              onClick={() => {
+                setInsertAt(null);
+                setPalette(false);
+                setSettings(false);
+                setShapesOpen(!shapesOpen);
+              }}
+            >
+              <Shapes />
+            </IconButton>
+            <IconButton
+              label="Загрузить изображение"
+              title="Выбрать изображения (I), перетащить или вставить через ⌘V / Ctrl+V"
+              disabled={!!images.progress || !state.online}
+              onClick={() => images.pick(imageInput.current)}
+            >
+              <ImagePlus />
+            </IconButton>
+            <input
+              hidden
+              aria-label="Файл изображения"
+              ref={imageInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
+              multiple
+              onChange={images.fromPicker}
+            />
+            <i />
+            <IconButton
+              label="Цвет и толщина"
+              aria-expanded={palette}
+              onClick={() => {
+                setShapesOpen(false);
+                setInsertAt(null);
+                setPaletteAt(null);
+                setSettings(false);
+                setPalette(!palette);
+              }}
+            >
+              <Palette style={{ color }} />
+            </IconButton>
+            {pencil.available && (
+              <IconButton
+                label="Настройки Apple Pencil"
+                aria-expanded={pencil.settings}
+                className={cn(pencil.settings && 'is-tool', 'pen-settings-button')}
+                onClick={() => {
+                  setPalette(false);
+                  setInsertAt(null);
+                  setShapesOpen(false);
+                  setSettings(!pencil.settings);
+                }}
+              >
+                <PenTool />
+              </IconButton>
+            )}
+          </div>
+          {shapesOpen && (
+            <div className="shape-options floating" role="group" aria-label="Выбор фигуры">
+              {tools
+                .filter(([key]) => shapeTools.includes(key))
+                .map(([key, title, Icon]) => (
+                  <IconButton
+                    key={key}
+                    label={title}
+                    aria-pressed={tool === key}
+                    className={cn(tool === key && 'is-tool', key === 'line' && 'line-icon')}
+                    onClick={() => {
+                      setTool(key);
+                      select('');
+                      setShapesOpen(false);
+                    }}
+                  >
+                    <Icon />
+                  </IconButton>
+                ))}
+            </div>
+          )}
+          {pencil.settings && <PencilSettings pencil={pencil} checkPen={checkPen} />}
+          {tool === 'select' &&
+            !members.size &&
+            !marquee &&
+            !insertAt &&
+            !!items.length &&
+            !palette &&
+            !shapesOpen &&
+            !pencil.settings && (
+              <div className="select-tip floating">Коснитесь объекта или обведите несколько рамкой</div>
+            )}
+          {!items.length &&
+            !insertAt &&
+            !shapesOpen &&
+            !palette &&
+            !pencil.settings &&
+            !draft &&
+            !writer &&
+            !images.progress &&
+            !images.dragging &&
+            state.online && (
+              <div className="image-shortcuts" role="group" aria-label="Добавить изображение на доску">
+                <button
+                  onClick={() => images.pick(imageInput.current)}
+                  title="Можно выбрать несколько изображений"
+                >
+                  <ImagePlus size={17} /> Добавить изображение
+                </button>
+                <i />
+                <button
+                  onClick={() => void images.fromClipboard()}
+                  title="Вставить изображение или текст из буфера обмена"
+                >
+                  <ClipboardPaste size={16} /> Вставить
+                  <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ V' : 'Ctrl V'}</kbd>
+                </button>
+              </div>
+            )}
+          {images.dragging && (
+            <div className="image-drop" role="status">
+              <div>
+                <ImagePlus size={24} />
+                <div>
+                  <strong>Отпустите на доске</strong>
+                  <span>PNG, JPG, WebP, GIF или HEIC до 10 МБ</span>
+                </div>
+              </div>
+            </div>
+          )}
+          {palette && (
+            <div
+              className={cn('board-palette floating', paletteAt && 'quick-palette')}
+              role="group"
+              aria-label="Палитра рисования"
+              style={paletteAt ? { left: paletteAt.x, top: paletteAt.y } : undefined}
+            >
+              {paletteAt && (
+                <div className="quick-tools">
+                  {tools
+                    .filter(([id]) => ['pen', 'erase', 'select', 'line'].includes(id))
+                    .map(([id, label, Icon]) => (
+                      <IconButton
+                        key={id}
+                        label={'Быстро выбрать · ' + label}
+                        aria-pressed={tool === id}
+                        className={cn(tool === id && 'is-tool', id === 'line' && 'line-icon')}
+                        onClick={() => {
+                          setTool(id);
+                          select('');
+                          setPalette(false);
+                        }}
+                      >
+                        <Icon />
+                      </IconButton>
+                    ))}
+                  <IconButton label="Закрыть палитру" onClick={() => setPalette(false)}>
+                    <X />
+                  </IconButton>
+                </div>
+              )}
+              <div>
+                {colors.map((c) => (
+                  <button
+                    key={c}
+                    aria-label={'Цвет ' + c}
+                    aria-pressed={c === color}
+                    style={{ background: c }}
+                    onClick={() => {
+                      setColor(c);
+                      if (paletteAt && (tool === 'erase' || tool === 'select' || tool === 'pan'))
+                        setTool('pen');
+                    }}
+                  >
+                    {c === color && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+              <div>
+                {[2, 3, 6, 10].map((n) => (
+                  <button
+                    key={n}
+                    className={cn(width === n && 'is-tool')}
+                    aria-label={'Толщина ' + n}
+                    aria-pressed={width === n}
+                    onClick={() => setWidth(n)}
+                  >
+                    <span style={{ width: n, height: n, background: color }} />
+                  </button>
+                ))}
+              </div>
+              {paletteAt && (
+                <button
+                  className="quick-paste"
+                  type="button"
+                  onClick={() => void images.fromClipboard(lastPen.current ?? paletteAt)}
+                >
+                  <ClipboardPaste size={16} />
+                  Вставить
+                </button>
+              )}
+            </div>
+          )}
+          <div className="board-history floating">
+            <IconButton label="Отменить действие" disabled={!state.undo} onClick={room.undo}>
+              <Undo2 />
+            </IconButton>
+            <IconButton label="Повторить действие" disabled={!state.redo} onClick={room.redo}>
+              <Redo2 />
+            </IconButton>
+          </div>
+        </>
+      )}
+      {readOnly && (
+        <div className="board-history floating">
+          <IconButton
+            label="Скачать доску в PNG"
+            disabled={!items.length || exporting}
+            onClick={savePNG}
+          >
+            <Download />
+          </IconButton>
+        </div>
+      )}
+      <div className="board-zoom floating">
+        <IconButton label="Уменьшить" onClick={() => zoom(1 / 1.2)}>
+          <Minus />
+        </IconButton>
+        <button
+          aria-label={'Масштаб 100%, сейчас ' + Math.max(0.01, Math.round(view.scale * 100)) + '%'}
+          title="Вернуть 100%. Масштаб можно менять щипком или Ctrl + колёсико"
+          onClick={() => zoom(1 / view.scale)}
+        >
+          {Math.max(0.01, Math.round(view.scale * 100))}%
+        </button>
+        <IconButton label="Увеличить" onClick={() => zoom(1.2)}>
+          <Plus />
+        </IconButton>
+        <IconButton label="Показать всю доску" onClick={fit}>
+          <Maximize2 />
+        </IconButton>
+      </div>
+      {(error || images.progress || exporting) && (
+        <div
+          className={cn('room-warning', (images.progress || exporting) && 'image-progress')}
+          role="status"
+        >
+          {exporting ? 'Готовим PNG…' : images.progress || error}
+          {!images.progress && !exporting && (
+            <IconButton label="Скрыть" onClick={() => setError('')}>
+              <X />
+            </IconButton>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

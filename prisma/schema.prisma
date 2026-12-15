@@ -1,0 +1,207 @@
+generator client {
+  provider = "prisma-client"
+  output = "../generated/prisma"
+  moduleFormat = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  TEACHER
+  STUDENT
+}
+
+enum LessonStatus {
+  PLANNED
+  LIVE
+  DONE
+  CANCELLED
+}
+
+enum TaskStatus {
+  ASSIGNED
+  SUBMITTED
+  REVISION
+  ACCEPTED
+}
+
+model User {
+  id        String     @id @default(uuid()) @db.Uuid
+  email     String     @unique
+  password  String
+  name      String
+  role      Role
+  timezone  String
+  bio       String     @default("")
+  color     Int        @default(0)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  sessions  Session[]
+  invites   Invite[]
+  teaches   Pair[]     @relation("teacher")
+  studies   Pair[]     @relation("student")
+  messages  Message[]
+  assets    Asset[]
+  materials Material[]
+  entries   Entry[]
+  notices   Notice[]
+}
+
+model Session {
+  hash      String   @id
+  userId    String   @db.Uuid
+  expiresAt DateTime @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Invite {
+  hash      String    @id
+  teacherId String    @db.Uuid
+  email     String?
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  teacher   User      @relation(fields: [teacherId], references: [id])
+
+  @@index([teacherId])
+}
+
+model Pair {
+  id        String     @id @default(uuid()) @db.Uuid
+  teacherId String     @db.Uuid
+  studentId String     @db.Uuid
+  notes     String     @default("")
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  teacher   User       @relation("teacher", fields: [teacherId], references: [id])
+  student   User       @relation("student", fields: [studentId], references: [id])
+  lessons   Lesson[]
+  tasks     Task[]
+  materials Material[]
+
+  @@unique([teacherId, studentId])
+  @@index([studentId])
+}
+
+model Lesson {
+  id         String       @id @default(uuid()) @db.Uuid
+  pairId     String       @db.Uuid
+  seriesId   String?      @db.Uuid
+  title      String
+  startsAt   DateTime     @db.Timestamptz(3)
+  duration   Int
+  status     LessonStatus @default(PLANNED)
+  finishedAt DateTime?    @db.Timestamptz(3)
+  pair       Pair         @relation(fields: [pairId], references: [id])
+  messages   Message[]
+  tasks      Task[]
+  board      Board?
+  images     Asset[]
+
+  @@index([pairId, startsAt])
+  @@index([seriesId])
+}
+
+model Board {
+  lessonId  String   @id @db.Uuid
+  state     Bytes
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  lesson    Lesson   @relation(fields: [lessonId], references: [id])
+}
+
+model Message {
+  id        String   @id @default(uuid()) @db.Uuid
+  lessonId  String   @db.Uuid
+  authorId  String   @db.Uuid
+  text      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  author    User     @relation(fields: [authorId], references: [id])
+  lesson    Lesson   @relation(fields: [lessonId], references: [id])
+
+  @@index([lessonId, createdAt])
+}
+
+model Task {
+  id        String     @id @default(uuid()) @db.Uuid
+  pairId    String     @db.Uuid
+  lessonId  String?    @db.Uuid
+  title     String
+  dueAt     DateTime   @db.Timestamptz(3)
+  status    TaskStatus @default(ASSIGNED)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(3)
+  pair      Pair       @relation(fields: [pairId], references: [id])
+  lesson    Lesson?    @relation(fields: [lessonId], references: [id])
+  entries   Entry[]
+
+  @@index([pairId, status])
+}
+
+model Entry {
+  id        String     @id @default(uuid()) @db.Uuid
+  taskId    String     @db.Uuid
+  authorId  String     @db.Uuid
+  status    TaskStatus
+  text      String
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  task      Task       @relation(fields: [taskId], references: [id])
+  author    User       @relation(fields: [authorId], references: [id])
+  files     Asset[]
+
+  @@index([taskId, createdAt])
+}
+
+model Asset {
+  id        String    @id @default(uuid()) @db.Uuid
+  ownerId   String    @db.Uuid
+  name      String
+  mime      String
+  size      Int
+  backend   String
+  entryId   String?   @db.Uuid
+  lessonId  String?   @db.Uuid
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  owner     User      @relation(fields: [ownerId], references: [id])
+  entry     Entry?    @relation(fields: [entryId], references: [id])
+  lesson    Lesson?   @relation(fields: [lessonId], references: [id])
+  material  Material?
+
+  @@index([ownerId])
+  @@index([entryId])
+  @@index([lessonId])
+}
+
+model Material {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @db.Uuid
+  pairId    String?  @db.Uuid
+  assetId   String   @unique @db.Uuid
+  title     String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  owner     User     @relation(fields: [ownerId], references: [id])
+  pair      Pair?    @relation(fields: [pairId], references: [id])
+  asset     Asset    @relation(fields: [assetId], references: [id])
+
+  @@index([ownerId])
+  @@index([pairId])
+}
+
+model Notice {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  text      String
+  target    String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+}
+
+model Seed {
+  key       String   @id
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}

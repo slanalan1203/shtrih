@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew the Let's Encrypt IP certificate for Shtrih
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/opt/shtrih/renew.sh

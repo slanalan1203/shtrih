@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.data/
+.runtime/
+next-env.d.ts
+*.tsbuildinfo
+generated/
+test-results/
+playwright-report/
+package-lock.json
+app/icon.svg

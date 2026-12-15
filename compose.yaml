@@ -1,0 +1,57 @@
+name: shtrih
+services:
+  database:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: shtrih
+      POSTGRES_USER: shtrih
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shtrih-local-only}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shtrih -d shtrih"]
+      interval: 3s
+      timeout: 4s
+      retries: 25
+    restart: unless-stopped
+  classroom:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+      - "127.0.0.1:${LOCAL_TURN_PORT:-3478}:${LOCAL_TURN_PORT:-3478}/tcp"
+    environment:
+      DATABASE_URL: postgresql://shtrih:${POSTGRES_PASSWORD:-shtrih-local-only}@database:5432/shtrih
+      DEMO_MODE: ${DEMO_MODE:-true}
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${PORT:-3000}}
+      DATA_DIR: /app/.data
+      LOCAL_TURN: ${LOCAL_TURN:-true}
+      LOCAL_TURN_PORT: ${LOCAL_TURN_PORT:-3478}
+      LOCAL_TURN_CONTAINER: "true"
+      STUN_URL: ${STUN_URL:-}
+      TURN_URL: ${TURN_URL:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_ONLY: ${TURN_ONLY:-false}
+      TEACHER_CODE_HASH: ${TEACHER_CODE_HASH:-}
+      TURN_USER: ${TURN_USER:-}
+      TURN_PASSWORD: ${TURN_PASSWORD:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    volumes:
+      - assets:/app/.data
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  postgres:
+  assets:
+
