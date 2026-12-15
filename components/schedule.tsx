@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   CalendarDays,
   CalendarPlus,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -367,18 +368,21 @@ export function Schedule({ id }: { id: string }) {
               Сегодня
             </Button>
             {pairs.length > 1 && (
-              <select
-                aria-label="Фильтр участников"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option value="">{teacher ? 'Все ученики' : 'Все преподаватели'}</option>
-                {pairs.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.person.name}
-                  </option>
-                ))}
-              </select>
+              <span className="calendar-filter">
+                <select
+                  aria-label="Фильтр участников"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                >
+                  <option value="">{teacher ? 'Все ученики' : 'Все преподаватели'}</option>
+                  {pairs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.person.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={16} aria-hidden="true" />
+              </span>
             )}
             <div className="seg">
               <button aria-pressed={!week} onClick={() => weekly(false)}>

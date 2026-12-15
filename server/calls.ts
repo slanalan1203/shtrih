@@ -95,7 +95,7 @@ export class Calls {
   private notify(lesson: string) {
     const members = this.list(lesson);
     const roster = members.map((p) => ({ id: p.user, away: away(p) }));
-    for (const p of members) if (p.group) p.socket.emit('attendance', roster);
+    for (const p of members) p.socket.emit('attendance', roster);
   }
   ready(socketId: string, retry?: string) {
     const e = this.devices.get(socketId);

@@ -1,5 +1,5 @@
 import type { Command, Cursor } from './board';
-import type { ChatMessage, LessonStatus } from './types';
+import type { Face, ChatMessage, LessonStatus } from './types';
 import type { Socket } from 'socket.io-client';
 
 export type BoardArea = { x: number; y: number; width: number; height: number };
@@ -29,6 +29,7 @@ export type Snapshot = Result & {
   device?: DeviceMode;
   paired?: boolean;
   boardBatch?: boolean;
+  visitors?: Face[];
   board?: Uint8Array | ArrayBuffer;
   messages?: ChatMessage[];
   status?: LessonStatus;
@@ -38,6 +39,7 @@ export interface ClientEvents {
   enter: (lessonId: Entry, ack: (result: Snapshot) => void) => void;
   ready: (retry?: string) => void;
   talk: (command: SideCommand, ack: Ack) => void;
+  gather: (area: BoardArea, ack: Ack) => void;
   tabletArea: (area: BoardArea) => void;
   signal: (signal: Signal) => void;
   cursor: (cursor: Cursor | null) => void;
@@ -46,9 +48,11 @@ export interface ClientEvents {
 }
 export interface ServerEvents {
   refresh: () => void;
+  arrival: (person: Face) => void;
   revoked: () => void;
   replaced: () => void;
   paired: (active: boolean) => void;
+  gather: (area: BoardArea) => void;
   tabletArea: (area: BoardArea) => void;
   status: (status: LessonStatus) => void;
   call: (id: string, config: RTCConfiguration, peer: CallPeer) => void;

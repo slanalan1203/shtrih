@@ -1,0 +1,253 @@
+.topline .quick-new {
+  margin-left: auto;
+  border-radius: 24px;
+  height: 44px;
+  padding-inline: 18px;
+  gap: 9px;
+  font-size: 14px;
+}
+.topline:has(.quick-new) {
+  gap: 11px;
+}
+.quick-form > p:first-child {
+  margin-top: -8px;
+  font-size: 14px;
+}
+.quick-form legend {
+  font-size: 14px;
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+.quick-count {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.quick-count button {
+  border-radius: 12px;
+  border: 1px solid var(--field-line);
+  min-height: 44px;
+  font-weight: 550;
+}
+.quick-count button:hover,
+.quick-row:hover {
+  background: var(--hover);
+}
+.quick-count button[aria-pressed='true'] {
+  background: var(--solid);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.quick-expiry {
+  display: block;
+  position: relative;
+}
+.quick-expiry select {
+  padding-right: 40px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.quick-expiry svg {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.quick-form .hint,
+.quick-share .hint {
+  margin-top: -7px;
+}
+.quick-summary {
+  border-radius: 16px;
+  padding: 15px 18px;
+  background: var(--pale);
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.quick-summary b {
+  font-weight: 620;
+  font-size: 18px;
+  letter-spacing: -0.03em;
+}
+.quick-summary small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--secondary-ink);
+  font-size: 14px;
+}
+.quick-summary small svg {
+  flex: none;
+}
+.quick-foot,
+.quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.quick-foot {
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--accent);
+}
+.quick-foot button:hover {
+  text-decoration: underline;
+}
+.quick-actions .btn:first-child {
+  flex: 1;
+}
+.quick-actions .btn-icon {
+  border: 1px solid var(--field-line);
+  border-radius: 14px;
+}
+.guest-qr {
+  display: flex;
+  justify-content: center;
+}
+.guest-qr svg {
+  border-radius: 14px;
+}
+.quick-list {
+  display: grid;
+  gap: 6px;
+}
+.quick-list h3 {
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.quick-row {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 13px;
+  padding: 14px 8px;
+  border-radius: 12px;
+}
+.quick-row span {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.quick-row :is(b, small) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-row b {
+  font-weight: 565;
+  font-size: 15px;
+}
+.quick-row small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.quick-row svg {
+  color: var(--accent);
+  flex: none;
+}
+.guest-page {
+  padding: clamp(16px, 5vw, 36px);
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--line) 1px, transparent 1.1px);
+  background-size: 24px 24px;
+  gap: 24px;
+}
+.guest-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.guest-card {
+  margin: auto;
+  background: var(--raised);
+  padding: clamp(20px, 5vw, 36px);
+  border-radius: 26px;
+  border: 1px solid var(--divider);
+  box-shadow: 0 10px 40px #0e19310a;
+  width: min(100%, 476px);
+  overflow-wrap: anywhere;
+}
+.guest-kicker {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: var(--accent);
+  gap: 8px;
+  font-weight: 550;
+}
+.guest-card h1 {
+  font-size: clamp(25px, 6vw, 32px);
+  line-height: 1.16;
+  font-weight: 620;
+  letter-spacing: -0.047em;
+  margin: 12px 0 7px;
+}
+.guest-card p {
+  font-size: 14px;
+  color: var(--secondary-ink);
+}
+.guest-card .guest-return {
+  margin-top: 15px;
+}
+.guest-card .field {
+  margin-top: 24px;
+}
+.guest-card h2 {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  margin: 21px 0 11px;
+  font-weight: 600;
+}
+.guest-card .hint {
+  font-size: 13px;
+  margin: 17px 0 0;
+  line-height: 1.45;
+}
+.guest-stop svg {
+  color: var(--accent);
+}
+@media (max-width: 980px) {
+  .topline .quick-new {
+    width: 44px;
+    padding: 0;
+    flex: none;
+  }
+  .quick-new span {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .topline:has(.quick-new) {
+    gap: 7px;
+  }
+  .topline .quick-new {
+    width: 42px;
+    height: 42px;
+  }
+  .guest-page {
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .guest-card .mode-choices button {
+    gap: 10px;
+    padding: 10px;
+  }
+  .guest-card .mode-choices .mode-symbol {
+    width: 34px;
+    height: 34px;
+  }
+  .guest-card .mode-choices small {
+    font-size: 12px;
+  }
+  .quick-foot {
+    font-size: 13px;
+  }
+}

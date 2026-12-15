@@ -1,5 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
+import { TelegramSettings } from './notifications';
 import { ThemePicker } from './theme';
 import {
   ArrowLeft,
@@ -235,6 +236,7 @@ export function Notifications({ close }: Props) {
   }
   return (
     <Modal title="Уведомления" close={close}>
+      <TelegramSettings />
       <ErrorNote message={action.error} />
       {notices.some((n) => !n.read) && (
         <Button variant="soft" size="sm" onClick={() => read()} disabled={action.busy}>

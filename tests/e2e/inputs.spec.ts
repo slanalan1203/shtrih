@@ -152,6 +152,7 @@ test('Выбор источника в звонке меняет только н
           .evaluate((meter) => meter.style.transform),
       )
       .toContain('scaleX');
+    await expect(panel(t).locator('video')).toHaveCSS('object-fit', 'contain');
     await shot(t, 'inputs-desktop');
     await audit(t, 'Настройки камеры и микрофона');
     await done(t);

@@ -10,6 +10,7 @@ import { links, enrolled } from './groups';
 import { lockLesson, lessonFor } from './access';
 import { id, isTrusted, session, cleanText, throttle } from './security';
 import { accessible, Problem, requireThat } from './errors';
+import { guestSession } from './quick';
 import { Calls } from './calls';
 import { revokeTurnRoom, revokeTurnSocket } from './local-turn';
 import { retryBoardWrite, saveBoard } from './board';
@@ -37,6 +38,7 @@ export type Context = {
   me: Me;
   hash: string;
   expires: number;
+  guest?: string;
   room?: string;
   device?: DeviceMode;
   tab?: string;
@@ -83,6 +85,9 @@ export function startRealtime(server: HttpServer) {
       }
       return connected;
     },
+    arrival(lessonId, person) {
+      io.to(room(lessonId)).emit('arrival', person);
+    },
     refresh(users) {
       io.to(users.map(userRoom)).emit('refresh');
     },
@@ -106,6 +111,14 @@ export function startRealtime(server: HttpServer) {
   };
   io.use(async (socket, next) => {
     try {
+      const guest = socket.handshake.auth?.guest;
+      if (guest !== undefined) {
+        const seat =
+          typeof guest === 'string' && (await guestSession(socket.request.headers.cookie, guest));
+        if (!seat) return next(new Error('Гостевой доступ завершён.'));
+        socket.data = { me: seat.user, hash: seat.hash, guest, expires: seat.expiresAt.getTime() };
+        return next();
+      }
       const current = await session(socket.request.headers.cookie);
       if (!current) return next(new Error('Войдите в аккаунт'));
       socket.data = { me: current.user, hash: current.hash, expires: current.expiresAt.getTime() };
@@ -158,6 +171,8 @@ export function startRealtime(server: HttpServer) {
         joining = true;
         const entry = entrySchema.parse(value);
         const lessonId = typeof entry === 'string' ? entry : entry.id;
+        if (ctx.guest)
+          requireThat(ctx.guest === lessonId && ctx.expires > Date.now(), 403, 'Нет доступа.');
         const l = accessible(
           await db.lesson.findFirst({
             where: { id: lessonId, ...lessonFor(userId), status: { not: 'CANCELLED' } },
@@ -194,12 +209,23 @@ export function startRealtime(server: HttpServer) {
             select: {
               status: true,
               ...links,
+              quick: {
+                select: {
+                  seats: { select: { user: { select: { id: true, name: true, color: true } } } },
+                },
+              },
               board: { select: { state: true } },
               messages: { orderBy: { createdAt: 'asc' } },
             },
           }),
         );
         ctx.closed = latest.status === 'DONE' || ctx.closed;
+        if (ctx.guest)
+          requireThat(
+            latest.quick && !ctx.closed && ctx.expires > Date.now(),
+            403,
+            'Гостевой доступ завершён.',
+          );
         const paired =
           !ctx.closed && otherDevices(lessonId).some((other) => other.data.device !== ctx.device);
         const result: Snapshot = {
@@ -208,6 +234,7 @@ export function startRealtime(server: HttpServer) {
           paired,
           board: latest.board?.state,
           boardBatch: true,
+          ...(latest.quick ? { visitors: latest.quick.seats.map((s) => s.user) } : {}),
           status: latest.status,
           messages: latest.messages.map(serialMessage),
         };
@@ -259,8 +286,32 @@ export function startRealtime(server: HttpServer) {
         return;
       }
     });
-    // Only the owner's laptop can request the tablet's current view. The peer
-    // remains free to zoom and move independently. No viewport is stored.
+    // A one-shot teacher request. No viewport is persisted or sent to other lessons.
+    socket.on('gather', (value, ack) => {
+      if (typeof ack !== 'function') return;
+      try {
+        const lessonId = writable();
+        requireThat(lessonId && ctx.device && ctx.me.role === 'TEACHER', 403, 'Нет доступа.');
+        const area = areaSchema.parse(value);
+        requireThat(area.width >= 1 && area.height >= 1, 400, 'Не удалось определить область доски.');
+        throttle('gather:' + userId, 3, 3000);
+        const students = [...io.of('/').sockets.values()].filter(
+          ({ connected, data }) =>
+            connected &&
+            data.room === lessonId &&
+            data.device &&
+            !data.closed &&
+            data.expires > Date.now() &&
+            data.me.role === 'STUDENT',
+        );
+        requireThat(students.length > 0, 409, 'На занятии пока нет учеников.');
+        for (const student of students) student.emit('gather', area);
+        ack({ ok: true });
+      } catch (e) {
+        fail(e, ack);
+      }
+    });
+    // Continuous following is private to the owner's laptop, even in a group.
     socket.on('tabletArea', (value) => {
       const lessonId = writable();
       if (!lessonId || ctx.device !== 'board') return;

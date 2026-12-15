@@ -83,7 +83,6 @@ export function PencilSettings({
       </header>
       {(Object.keys(options) as Key[])
         .filter((name) => name !== 'kit' || supportsKit())
-        .filter((name) => name !== 'hold' || !supportsKit() || !pencil.prefs.kit)
         .filter((name) => name !== 'doubleTap' || pencil.prefs.only)
         .map((name) => (
           <button

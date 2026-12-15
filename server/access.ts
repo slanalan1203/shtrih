@@ -16,7 +16,9 @@ export function teacher(me: Me) {
 }
 export async function teaching(tx: Tx, me: Me, pairId: string) {
   teacher(me);
-  return accessible(await tx.pair.findFirst({ where: { id: pairId, teacherId: me.id } }));
+  return accessible(
+    await tx.pair.findFirst({ where: { id: pairId, teacherId: me.id, student: { guestSeat: null } } }),
+  );
 }
 export async function lockLesson(tx: Tx, lessonId: string, userId: string) {
   const found = await tx.$queryRaw<

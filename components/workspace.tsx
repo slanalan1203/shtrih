@@ -12,6 +12,7 @@ import {
   FolderOpen,
   House,
   LibraryBig,
+  Link2,
   Menu,
   NotebookPen,
   Plus,
@@ -26,10 +27,12 @@ import type { Me, Workspace } from '@/lib/types';
 import type { LinkSocket } from '@/lib/wire';
 import { capitalize, nowIn } from '@/lib/time';
 import { Auth } from './auth';
+import { LessonReminder } from './notifications';
 import { ThemeButton } from './theme';
 import { Space, go, useSpace, useRoute, type Popup, type NoteDraft } from './context';
 import { Avatar, Button, cn, Empty, IconButton, Loading, Mark } from './ui';
 import { Home, History, Progress } from './dashboard';
+import { QuickLesson } from './quick-lesson';
 import { GroupForm } from './groups';
 import { Schedule, LessonForm } from './schedule';
 import { Profile, Invite, Students, Notifications, SearchDialog } from './people';
@@ -121,6 +124,17 @@ export function Application() {
   const userId = session?.me?.id;
   useEffect(() => {
     if (!userId) return;
+    const requested = new URL(location.href);
+    if (requested.searchParams.get('quick') === '1' && session?.me?.role === 'TEACHER') {
+      requested.searchParams.delete('quick');
+      history.replaceState(history.state, '', requested);
+      queueMicrotask(() => modal({ type: 'quick' }));
+    }
+    if (requested.searchParams.get('notices') === '1') {
+      requested.searchParams.delete('notices');
+      history.replaceState(history.state, '', requested);
+      queueMicrotask(() => modal({ type: 'notices' }));
+    }
     const socket: LinkSocket = io({
       transports: ['websocket'],
       forceNew: true,
@@ -158,7 +172,7 @@ export function Application() {
       window.removeEventListener('pageshow', sync);
       document.removeEventListener('visibilitychange', handleVisible);
     };
-  }, [userId, reload]);
+  }, [userId, session?.me?.role, reload]);
   async function logout() {
     await api('logout', {});
     window.location.replace(section === 'invite' ? '/invite/' + id : '/login');
@@ -167,7 +181,13 @@ export function Application() {
     const query = new URLSearchParams(location.search);
     const room = query.get('room');
     const mode = lessonMode(query.get('board') === '1', query);
-    window.location.replace(room && /^[a-f0-9-]{36}$/.test(room) ? lessonPath(room, mode) : '/');
+    window.location.replace(
+      room && /^[a-f0-9-]{36}$/.test(room)
+        ? lessonPath(room, mode)
+        : query.get('notices') === '1'
+          ? '/?notices=1'
+          : '/',
+    );
   }
   const quick = section === 'homework' && id === 'new';
   if (failure && !data)
@@ -227,6 +247,7 @@ export function Application() {
       </Shell>
       {popup?.type === 'lesson' && <LessonForm {...popup} close={close} />}
       {teacher && popup?.type === 'group' && <GroupForm id={popup.id} close={close} />}
+      {teacher && popup?.type === 'quick' && <QuickLesson close={close} />}
       {popup?.type === 'invite' && <Invite close={close} />}
       {popup?.type === 'profile' && <Profile close={close} />}
       {popup?.type === 'notices' && <Notifications close={close} />}
@@ -239,6 +260,7 @@ export function Application() {
           close={close}
         />
       )}
+      {!toast && !popup && !quick && <LessonReminder />}
       {toast && (
         <div className="toast" role="status">
           <Check size={18} />
@@ -446,6 +468,18 @@ function Shell({ children, failure }: { children: ReactNode; failure: string }) 
               </p>
             )}
           </div>
+          {teacher && (current === 'home' || current === 'schedule') && (
+            <Button
+              variant="secondary"
+              title="Разовый урок"
+              aria-label="Разовый урок"
+              className="quick-new"
+              onClick={() => modal({ type: 'quick' })}
+            >
+              <Link2 />
+              <span>Разовый урок</span>
+            </Button>
+          )}
           {teacher && (
             <Button aria-label={label} onClick={action} className="primary-new">
               <Plus />

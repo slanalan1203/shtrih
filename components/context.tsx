@@ -5,6 +5,7 @@ import type { Workspace, Pair } from '@/lib/types';
 
 export type Popup =
   | { type: 'invite' }
+  | { type: 'quick' }
   | { type: 'notices' }
   | { type: 'search' }
   | { type: 'profile' }

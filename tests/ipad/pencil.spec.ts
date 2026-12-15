@@ -247,6 +247,77 @@ test('Перо с нажимом, защита от ладони, совмест
   }
 });
 
+test('Удержание стилуса открывает палитру со всех инструментов и не стирает линию до выбора', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const peer = await browser.newPage({ baseURL });
+  try {
+    const { id } = await setupPair(page, peer, baseURL!);
+    await ready(page, id);
+    await page.setViewportSize({ width: 1194, height: 834 });
+    await input(page, [
+      ['down', 1, 280, 400],
+      ['up', 1, 440, 400],
+    ]);
+    const stroke = page.locator('[data-drawings] [data-shape-id]');
+    await expect(stroke).toHaveCount(1);
+    const tools = [
+      'Ластик',
+      'Текст',
+      'Перемещение',
+      'Выделить',
+      'Прямоугольник',
+      'Эллипс',
+      'Линия',
+      'Стрелка',
+    ];
+    const down = () =>
+      stroke.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        node.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerType: 'pen',
+            pointerId: 1,
+            buttons: 1,
+            button: 0,
+            pressure: 0.6,
+            bubbles: true,
+            cancelable: true,
+            clientX: r.x + r.width / 2,
+            clientY: r.y + r.height / 2,
+          }),
+        );
+      });
+    const palette = page.locator('.quick-palette');
+    for (const tool of tools) {
+      await page.getByLabel(tool, { exact: true }).tap();
+      await down();
+      await input(page, [['move', 1, 361, 401]]);
+      await expect(palette, tool).toBeVisible({ timeout: 2400 });
+      await input(page, [['up', 1, 361, 401]]);
+      await expect(stroke).toHaveCount(1);
+      await expect(page.locator('.board-editor')).toHaveCount(0);
+      await page.getByLabel('Быстро выбрать · Карандаш').tap();
+      await expect(page.getByLabel('Карандаш', { exact: true })).toHaveAttribute('aria-pressed', 'true');
+    }
+    await page.getByLabel('Ластик', { exact: true }).tap();
+    await down();
+    await input(page, [['up', 1, 360, 400]]);
+    await expect(stroke).toHaveCount(0);
+    await page.getByLabel('Отменить действие', { exact: true }).tap();
+    await expect(stroke).toHaveCount(1);
+    await down();
+    await input(page, [['move', 1, 465, 470]]);
+    await expect(stroke).toHaveCount(0);
+    await input(page, [['up', 1, 465, 470]]);
+    await expect(palette).toHaveCount(0);
+  } finally {
+    await peer.close();
+  }
+});
+
 test('Палитра при удержании, события нативного приложения, смена ориентации и настройки', async ({
   page,
   baseURL,

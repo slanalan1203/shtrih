@@ -43,6 +43,8 @@ services:
       DEMO_MODE: "false"
       APP_ORIGIN: https://${PUBLIC_HOST:?missing host}
       DATA_DIR: /app/.data
+      TELEGRAM_TOKEN_FILE: /run/telegram/bot-token.txt
+      TELEGRAM_USERNAME: ${TELEGRAM_USERNAME:-}
       LOCAL_TURN: "false"
       TURN_URL: turn:${PUBLIC_IP}:3478?transport=udp,turn:${PUBLIC_IP}:3478?transport=tcp
       TURN_SECRET: ${TURN_SECRET:?missing media secret}
@@ -51,6 +53,7 @@ services:
       TEACHER_CODE_HASH: ${TEACHER_CODE_HASH:?missing enrollment hash}
     volumes:
       - files:/app/.data
+      - ${CONFIG_DIR}/telegram:/run/telegram:ro
     depends_on:
       database:
         condition: service_healthy

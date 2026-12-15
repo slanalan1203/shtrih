@@ -20,6 +20,7 @@ if not re.fullmatch(r"[a-f0-9]{64}", digest):
 if not re.fullmatch(r"/opt/shtrih/config/[a-z0-9_-]+", str(config)):
     raise SystemExit("Проверьте каталог конфигурации.")
 config.mkdir(mode=0o700, exist_ok=False)
+(config / "telegram").mkdir(mode=0o755)
 params = dict(PUBLIC_IP=address, PUBLIC_HOST=domain or address, CONFIG_DIR=str(config), TEACHER_CODE_HASH=digest,
               DB_ADMIN_PASSWORD=secrets.token_hex(32), APP_DB_PASSWORD=secrets.token_hex(32),
               TURN_SECRET=secrets.token_hex(48))

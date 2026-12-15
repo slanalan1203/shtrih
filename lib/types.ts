@@ -48,7 +48,15 @@ export type Material = {
   pairId: string | null;
   asset: Asset;
 };
-export type Notice = { id: string; text: string; createdAt: string; target: string; read: boolean };
+export type Notice = {
+  event?: string | null;
+  slot?: string | null;
+  id: string;
+  text: string;
+  createdAt: string;
+  target: string;
+  read: boolean;
+};
 export type Workspace = {
   me: Me;
   pairs: Pair[];
@@ -60,6 +68,8 @@ export type Workspace = {
 };
 export type ChatMessage = { id: string; authorId: string; text: string; createdAt: string };
 export type RoomInfo = {
+  quick?: boolean;
+  guest?: Me;
   lesson: Lesson;
   peer: Face;
   messages: ChatMessage[];

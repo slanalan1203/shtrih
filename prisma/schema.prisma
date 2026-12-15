@@ -29,32 +29,36 @@ enum TaskStatus {
 }
 
 model User {
-  id        String       @id @default(uuid()) @db.Uuid
-  email     String       @unique
-  password  String
-  name      String
-  role      Role
-  timezone  String
-  bio       String       @default("")
-  color     Int          @default(0)
-  createdAt DateTime     @default(now()) @db.Timestamptz(3)
-  sessions  Session[]
-  invites   Invite[]
-  teaches   Pair[]       @relation("teacher")
-  studies   Pair[]       @relation("student")
-  groups    StudyGroup[]
-  messages  Message[]
-  assets    Asset[]
-  materials Material[]
-  entries   Entry[]
-  notices   Notice[]
+  id           String           @id @default(uuid()) @db.Uuid
+  email        String           @unique
+  password     String
+  name         String
+  role         Role
+  timezone     String
+  bio          String           @default("")
+  color        Int              @default(0)
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  sessions     Session[]
+  invites      Invite[]
+  teaches      Pair[]           @relation("teacher")
+  studies      Pair[]           @relation("student")
+  groups       StudyGroup[]
+  messages     Message[]
+  assets       Asset[]
+  materials    Material[]
+  entries      Entry[]
+  notices      Notice[]
+  telegram     TelegramAccount?
+  telegramLink TelegramLink?
+  guestSeat    QuickSeat?
 }
 
 model Session {
-  hash      String   @id
-  userId    String   @db.Uuid
-  expiresAt DateTime @db.Timestamptz(3)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  telegramLink TelegramLink?
+  hash         String        @id
+  userId       String        @db.Uuid
+  expiresAt    DateTime      @db.Timestamptz(3)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
@@ -126,6 +130,7 @@ model LessonGuest {
 }
 
 model Lesson {
+  quick      QuickLesson?
   id         String        @id @default(uuid()) @db.Uuid
   pairId     String        @db.Uuid
   groupName  String?
@@ -232,16 +237,74 @@ model Material {
   @@index([pairId])
 }
 
+// A delivery is attached to one calendar notice. sendAt is null after
+// delivery, revocation, or when the recipient had no Telegram connection.
 model Notice {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
+  dedup     String?   @unique
+  event     String?
+  lessonId  String?   @db.Uuid
+  slot      DateTime? @db.Timestamptz(3)
+  sendAt    DateTime? @db.Timestamptz(3)
+  attempts  Int       @default(0)
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
   text      String
   target    String
-  read      Boolean  @default(false)
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  user      User     @relation(fields: [userId], references: [id])
+  read      Boolean   @default(false)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id])
 
   @@index([userId, createdAt])
+  @@index([sendAt])
+  @@index([lessonId])
+}
+
+model TelegramAccount {
+  userId   String   @id @db.Uuid
+  chatId   String   @unique
+  linkedAt DateTime @default(now()) @db.Timestamptz(3)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Store only the hash of the nonce in the Telegram deep link.
+// Signing out also invalidates a request awaiting browser confirmation.
+model TelegramLink {
+  userId       String   @id @db.Uuid
+  sessionHash  String   @unique
+  digest       String   @unique
+  chatId       String?
+  firstName    String?
+  confirmation String?  @db.Uuid
+  expiresAt    DateTime @db.Timestamptz(3)
+  session      Session  @relation(fields: [sessionHash], references: [hash], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+// Each invitation opens one separate board. Seats have no password, normal
+// sessions, calendar or workspace. They can only participate in this lesson.
+model QuickLesson {
+  lessonId  String      @id @db.Uuid
+  accessKey String?     @unique
+  expiresAt DateTime?   @db.Timestamptz(3)
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+  lesson    Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  seats     QuickSeat[]
+
+  @@index([expiresAt])
+}
+
+model QuickSeat {
+  userId   String      @id @db.Uuid
+  lessonId String      @db.Uuid
+  position Int
+  hash     String?     @unique
+  joinedAt DateTime?   @db.Timestamptz(3)
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  link     QuickLesson @relation(fields: [lessonId], references: [lessonId], onDelete: Cascade)
+
+  @@unique([lessonId, position])
 }
 
 model Seed {

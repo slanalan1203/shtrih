@@ -63,7 +63,7 @@ export function showLesson<T extends { pairId: string; pair: Seat; guests: { pai
 }
 export async function classPairs(tx: Tx, teacherId: string, ids: string[]) {
   const pairs = await tx.pair.findMany({
-    where: { teacherId, id: { in: ids } },
+    where: { teacherId, id: { in: ids }, student: { guestSeat: null } },
     select: { id: true, teacherId: true, studentId: true },
   });
   requireThat(pairs.length === ids.length, 404, 'Не удалось найти выбранных учеников.');

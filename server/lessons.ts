@@ -7,6 +7,8 @@ import { actor, id, cleanText, publicPerson } from './security';
 import { Prisma } from '../generated/prisma/client';
 import { groupIds, groupRef, resolveClass, classPairs, enrolled, classList, showLesson } from './groups';
 import { lockLesson, teacher, lessonFor } from './access';
+import { closeQuick } from './quick';
+import { clearReminders, scheduleNotice } from './reminders';
 import { phase } from '../lib/lesson-time';
 import { localSchedule, overlaps } from '../lib/time';
 import type { Events } from './events';
@@ -43,6 +45,7 @@ async function ensureSlot(
   await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${Prisma.join(ids.map((user) => Prisma.sql`${user}::uuid`))}) ORDER BY id FOR UPDATE`;
   const existing = await tx.lesson.findMany({
     where: {
+      quick: null,
       OR: [
         { pair: { teacherId } },
         { pair: { studentId: { in: studentIds } } },
@@ -94,20 +97,17 @@ export function lessonRouter(events: Events) {
             pairs.slice(1).map((p, position) => ({ lessonId: row.id, pairId: p.id, position })),
           ),
         });
-      await tx.notice.createMany({
-        data: students.map((userId) => ({
-          userId,
-          text:
-            (seriesId
-              ? 'Новая серия занятий «'
-              : pairs.length > 1
-                ? 'Новое групповое занятие «'
-                : 'Новое занятие «') +
-            input.title +
-            '»',
-          target: '/schedule/' + rows[0].id,
-        })),
-      });
+      await scheduleNotice(
+        tx,
+        rows[0],
+        students,
+        seriesId ? 'series' : 'plan',
+        seriesId
+          ? 'Новая серия занятий'
+          : pairs.length > 1
+            ? 'Новое групповое занятие'
+            : 'Новое занятие',
+      );
       return { lessons: rows, students };
     });
     events.refresh([me.id, ...students]);
@@ -126,6 +126,17 @@ export function lessonRouter(events: Events) {
         409,
         'Урок уже завершён или отменён.',
       );
+      const quick = await tx.quickLesson.findUnique({ where: { lessonId }, select: { lessonId: true } });
+      if (quick) {
+        if (input.action === 'start') return null;
+        requireThat(input.action === 'finish', 409, 'Разовый урок можно только завершить.');
+        const updated = await tx.lesson.update({
+          where: { id: lessonId },
+          data: { status: 'DONE', finishedAt: new Date() },
+        });
+        await closeQuick(tx, lessonId);
+        return { lesson: updated, students: [] };
+      }
       const time = phase(lesson, Date.now());
       const planned = lesson.status === 'PLANNED' || time === 'future';
       // Older clients also send start on a preparation visit. It must be a no-op.
@@ -167,13 +178,24 @@ export function lessonRouter(events: Events) {
           break;
       }
       const updated = await tx.lesson.update({ where: { id: lesson.id }, data: update });
-      await tx.notice.createMany({
-        data: students.map((userId) => ({
-          userId,
-          text: text + ' «' + updated.title + '»',
-          target: updated.status === 'DONE' ? '/room/' + updated.id : '/schedule/' + updated.id,
-        })),
-      });
+      if (input.action === 'finish') {
+        await clearReminders(tx, lesson.id);
+        await tx.notice.createMany({
+          data: students.map((userId) => ({
+            userId,
+            text: text + ' «' + updated.title + '»',
+            target: '/room/' + updated.id,
+          })),
+        });
+      } else {
+        await scheduleNotice(
+          tx,
+          updated,
+          input.action === 'start' ? [me.id, ...students] : students,
+          input.action,
+          text,
+        );
+      }
       return { lesson: updated, students };
     });
     if (!result) {
@@ -191,6 +213,7 @@ export function lessonRouter(events: Events) {
         where: { id: id.parse(req.params.id), ...lessonFor(me.id), status: { not: 'CANCELLED' } },
         include: {
           ...classList,
+          quick: { select: { lessonId: true } },
           pair: { select: { ...classList.pair.select, teacher: { select: publicPerson } } },
           messages: {
             select: { id: true, authorId: true, text: true, createdAt: true },
@@ -199,10 +222,17 @@ export function lessonRouter(events: Events) {
         },
       }),
     );
-    const { messages, ...row } = result;
+    const { messages, quick, ...row } = result;
+    if (res.locals.guest) requireThat(quick && row.status === 'LIVE', 410, 'Гостевой доступ завершён.');
     const lesson = showLesson(row, me);
     const { pair } = row;
-    res.json({ lesson, messages, peer: me.role === 'TEACHER' ? pair.student : pair.teacher });
+    res.json({
+      ...(quick ? { quick: true } : {}),
+      ...(res.locals.guest ? { guest: me } : {}),
+      lesson,
+      messages,
+      peer: me.role === 'TEACHER' ? pair.student : pair.teacher,
+    });
   });
   return r;
 }

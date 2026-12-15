@@ -134,6 +134,36 @@ test('Ноутбук + iPad · вход через ссылку после ав�
     await t.getByRole('button', { name: 'Показать доску' }).click();
     await expect.poll(() => transform(t)).toBeLessThan(-1300);
     expect(await transform(s)).toBe(peerBefore);
+    await expect(s.getByRole('button', { name: 'Подозвать к себе' })).toHaveCount(0);
+    await modeMenu(t).click();
+    await snap(t, 'paired-follow');
+    await t.getByRole('switch', { name: 'Следить за планшетом' }).click();
+    await expect(t.getByRole('dialog')).toHaveCount(0);
+    const previous = await transform(t);
+    await a.mouse.wheel(1900, 0);
+    await expect.poll(() => transform(t)).toBeLessThan(previous - 900);
+    expect(await transform(s)).toBe(peerBefore);
+    // Teacher controls both student views only on an explicit request.
+    const studentPad = await transform(b);
+    await a.getByRole('button', { name: 'Подозвать к себе' }).click();
+    await expect.poll(() => transform(s)).toBeLessThan(-1700);
+    await expect.poll(() => transform(b)).toBeLessThan(studentPad - 2500);
+    await expect(s.getByText('Преподаватель показал область доски')).toBeVisible();
+    const moved = await transform(s);
+    await t.mouse.move(380, 350);
+    await t.mouse.wheel(-500, 0);
+    await expect(t.getByLabel('Перестать следить за планшетом')).toHaveCount(0);
+    const stopped = await transform(t);
+    const tabletBefore = shared.at(-1)!;
+    await a.mouse.move(380, 350);
+    await a.mouse.wheel(1000, 0);
+    await expect.poll(() => shared.at(-1)).toBeGreaterThan(tabletBefore + 500);
+    expect(await transform(t)).toBeCloseTo(stopped, 1);
+    expect(await transform(s)).toBeCloseTo(moved, 1);
+    await modeMenu(t).click();
+    await expect(t.getByRole('switch', { name: 'Следить за планшетом' })).not.toBeChecked();
+    await choose(t, 'Показать область планшета').click();
+    await expect.poll(() => transform(t)).toBeLessThan(stopped - 500);
     await b.getByRole('button', { name: 'Выйти', exact: true }).click();
     await expect(b.locator('.next-card')).toBeVisible();
     await expect(s.locator('.classroom')).toHaveAttribute('data-paired', 'false');
@@ -429,6 +459,55 @@ test('Возврат из крупного видео сохраняет мес�
       await media!.evaluate((el) => el === document.querySelector('[data-testid=remote-video]')),
     ).toBe(true);
     await Promise.all([t, s].map(assertContinuous));
+  } finally {
+    await closePages(t, s);
+  }
+});
+
+test('Переход к преподавателю ждёт конца штриха, не переключает звонок и не включает слежение', async ({
+  browser,
+  baseURL,
+}) => {
+  const { t, s, id } = await apiPair(browser, baseURL!);
+  const position = (page: Page) =>
+    page.locator('[data-drawings]').evaluate((el) => (el as SVGGElement).getCTM()!.e);
+  try {
+    await Promise.all([t, s].map((p) => p.goto('/room/' + id + '/board')));
+    await Promise.all(
+      [t, s].map((p) => expect(p.locator('.classroom')).toHaveAttribute('data-sync', 'saved')),
+    );
+    await t.mouse.move(350, 330);
+    await t.mouse.wheel(3700, 0);
+    await expect.poll(() => position(t)).toBeLessThan(-3000);
+    const original = await position(s);
+    await s.mouse.move(390, 404);
+    await s.mouse.down();
+    await s.mouse.move(426, 409);
+    await t.getByLabel('Подозвать к себе').click();
+    await expect(t.locator('.room-events')).toContainText('Область доски отправлена');
+    await s.mouse.move(490, 454, { steps: 10 });
+    expect(await position(s)).toEqual(original);
+    await s.mouse.up();
+    await expect.poll(() => position(s)).toBeLessThan(-3000);
+    await expect(t.locator(marks)).toHaveCount(1);
+    const box = await t.locator(marks).evaluate((el) => (el as SVGGraphicsElement).getBBox().width);
+    expect(box).toBeLessThan(130);
+    expect(box).toBeGreaterThan(80);
+    await s.goto('/room/' + id + '?mode=call');
+    await expect(s.locator('.classroom')).toHaveAttribute('data-layout', 'call');
+    await expect(s.locator('.classroom')).toHaveAttribute('data-sync', 'saved');
+    await t.mouse.move(360, 320);
+    await t.mouse.wheel(900, 0);
+    await expect.poll(() => position(t)).toBeLessThan(-4300);
+    await t.getByLabel('Подозвать к себе').click();
+    await expect(s.getByTestId('canvas')).toHaveCount(0);
+    await s.getByRole('button', { name: 'Перейти к преподавателю' }).click();
+    await expect.poll(() => position(s)).toBeLessThan(-2200);
+    const there = await position(s);
+    await t.mouse.move(360, 320);
+    await t.mouse.wheel(1000, 0);
+    await expect.poll(() => position(t)).toBeLessThan(-5300);
+    expect(await position(s)).toBeCloseTo(there, 1);
   } finally {
     await closePages(t, s);
   }

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import express from 'express';
 import next from 'next';
 import { startLocalTurn, stopLocalTurn } from './local-turn';
+import { startNotifications } from './notifications';
 import { seed } from './seed';
 import { createAPI } from './api';
 import { connectDB, disconnectDB } from './database';
@@ -41,7 +42,9 @@ async function main() {
     );
     next();
   });
-  app.use('/api', createAPI(events));
+  const bot = {};
+  app.use('/api', createAPI(events, bot));
+  const stopNotifications = startNotifications(events, bot);
   const handle = web.getRequestHandler();
   app.use((req, res) => {
     void handle(req, res);
@@ -51,6 +54,7 @@ async function main() {
     if (closing) return;
     closing = true;
     stopLocalTurn();
+    await stopNotifications();
     await io.close();
     await web.close();
     await disconnectDB();
@@ -59,6 +63,7 @@ async function main() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   server.once('error', async (e) => {
+    await stopNotifications();
     console.error('Не удалось открыть порт ' + port + '. ' + e.message);
     stopLocalTurn();
     await web.close();

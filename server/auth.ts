@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db, demoEnabled, type Tx } from './database';
 import { Problem, requireThat } from './errors';
+import { requestGuest } from './quick';
 import { validZone } from '../lib/time';
 import type { Me } from '../lib/types';
 import {
@@ -183,7 +184,16 @@ export function authRouter(events: Events) {
     res.json({ ok: true });
   });
   r.use(async (req, res, next) => {
-    const found = await session(req.headers.cookie);
+    const guest = await requestGuest(req);
+    const account = await session(req.headers.cookie);
+    if (guest && guest.teacherId !== account?.user.id) {
+      res.locals.me = guest.user;
+      res.locals.guest = true;
+      throttle('guest:' + guest.user.id, 300);
+      return next();
+    }
+    if (guest === null && !account) requireThat(false, 410, 'Гостевой доступ завершён.');
+    const found = account;
     requireThat(found, 401, 'Войдите в аккаунт');
     res.locals.me = found.user;
     throttle('api:' + found.user.id, 300);

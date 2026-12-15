@@ -113,6 +113,13 @@ test('Safari · системные жесты отключаются для пе
     ]);
     expect(cancelled).toEqual(['t:down', 't:move', 't:up']);
     await expect(peer.locator(shapes)).toHaveCount(1);
+    await page.getByLabel('Ластик', { exact: true }).tap();
+    const down = await write(page, [['t:down', 250, 265]]);
+    expect(down.cancelled).toEqual(['t:down']);
+    await expect(page.locator('.quick-palette')).toBeVisible({ timeout: 2400 });
+    await write(page, [['t:up', 250, 265]]);
+    await page.getByLabel('Быстро выбрать · Карандаш').tap();
+    await expect(peer.locator(shapes)).toHaveCount(1);
     await page.getByLabel('Настройки Apple Pencil').tap();
     await expect(page.getByRole('switch', { name: 'Рисовать только стилусом' })).toBeVisible();
     expect(errors).toEqual([]);

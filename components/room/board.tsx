@@ -11,6 +11,8 @@ import {
 } from 'react';
 import {
   ArrowUpRight,
+  LocateFixed,
+  Tablet,
   Circle,
   Download,
   Hand,
@@ -63,7 +65,8 @@ import { useImages } from './use-images';
 import { corners, resizeImage, type Corner } from './image-geometry';
 import { IconButton, cn } from '../ui';
 import { Drawing, DrawingBatch, magnify, world, type View } from './drawing';
-import { fitView, visibleArea, sharedArea, centerArea } from './viewport';
+import { fitView, visibleArea, sharedArea } from './viewport';
+import { useViewportSync } from './viewport-sync';
 import { listenForNavigation } from './navigation';
 import { downloadBoard } from './export';
 import type { Classroom, RoomState } from './session';
@@ -83,7 +86,8 @@ const tools = [
 ] as const;
 type Draft = { key: string; shape: Shape; version?: string };
 type Drag = {
-  kind: 'pan' | 'draw' | 'move' | 'resize' | 'erase' | 'text' | 'marquee';
+  kind: 'pan' | 'draw' | 'move' | 'resize' | 'erase' | 'text' | 'marquee' | 'press';
+  activate?: () => void;
   members?: Members;
   additive?: boolean;
   pendingErase?: string;
@@ -118,6 +122,7 @@ type Props = {
   title: string;
   peer: string;
   alignRequest: number;
+  teacher: boolean;
   readOnly: boolean;
   setUploading: (n: number) => void;
 };
@@ -144,11 +149,19 @@ export function Board({
   readOnly,
   setUploading,
   alignRequest,
+  teacher,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
-  const [view, setView] = useState<View>(resume?.view ?? { x: 0, y: 0, scale: 1 });
+  const [view, applyView] = useState<View>(resume?.view ?? { x: 0, y: 0, scale: 1 });
+  const setView = useCallback(
+    (next: View | ((v: View) => View)) => {
+      room.follow(false);
+      applyView(next);
+    },
+    [room],
+  );
   const [tool, changeTool] = useState<BoardTool>(readOnly ? 'pan' : (resume?.tool ?? 'pen'));
   const currentTool = useRef<BoardTool>(tool);
   const previousTool = useRef<BoardTool>('pen');
@@ -367,35 +380,28 @@ export function Board({
   function fit() {
     if (svg.current) setView(fitView(svg.current));
   }
-  useEffect(() => {
-    const canvas = svg.current;
-    if (!canvas || readOnly || !state.paired || state.device !== 'board') return;
-    let timer: number;
-    const publish = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => room.shareArea(sharedArea(canvas, view)), 85);
-    };
-    const resize = new ResizeObserver(publish);
-    resize.observe(canvas);
-    publish();
-    return () => {
-      clearTimeout(timer);
-      resize.disconnect();
-    };
-  }, [room, readOnly, state.paired, state.device, view]);
-  // The tablet publishes an area, but it never takes over this viewport.
-  // Align on explicit request or when opening the board from a full-screen call.
-  const aligned = useRef<number | null>(resume && !state.paired ? alignRequest : null);
-  useEffect(() => {
-    if (aligned.current === alignRequest || !state.online) return;
-    const frame = requestAnimationFrame(() => {
-      aligned.current = alignRequest;
-      if (!svg.current || drag.current) return;
-      const area = !readOnly && state.device === 'call' && state.paired && room.tabletArea;
-      setView(area ? centerArea(svg.current, area) : fitView(svg.current));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [alignRequest, room, readOnly, state.online, state.device, state.paired]);
+  useViewportSync(
+    svg,
+    room,
+    state,
+    readOnly,
+    view,
+    applyView,
+    () =>
+      !!(
+        drag.current ||
+        fingers.current.active ||
+        penId.current !== null ||
+        writer ||
+        state.nativePending ||
+        insertAt ||
+        palette ||
+        shapesOpen ||
+        pencil.settings
+      ),
+    alignRequest,
+    !!resume,
+  );
   useEffect(
     () =>
       listenForNavigation(
@@ -403,7 +409,7 @@ export function Board({
         setView,
         () => fingers.current.multiple || penId.current !== null,
       ),
-    [],
+    [setView],
   );
   // On interruption keep only real pen samples. A cancelled tap, an attempted
   // pinch or a palm must never commit a dot or a line to the cancel coordinates.
@@ -609,75 +615,104 @@ export function Board({
       id: e.pointerId,
       origin: { x: e.clientX - local.x, y: e.clientY - local.y },
     };
-    if (tool === 'pan' || readOnly || space.current || e.button === 1 || (finger && pencil.prefs.only)) {
-      drag.current = { ...base, kind: 'pan', start: local };
-      return;
-    }
-    if (tool === 'erase' || erasing) {
-      if (el && !finger) room.edit(el, null);
-      drag.current = { ...base, kind: 'erase', pendingErase: finger && el ? el : undefined };
-      return;
-    }
-    const original = el ? state.board.get(el)?.value : null;
-    if (tool === 'select') {
-      if (!el || !original) {
-        if (!e.shiftKey) select('');
-        drag.current = { ...base, kind: 'marquee', additive: e.shiftKey };
+    // Other tools can erase, open the editor, or change the selection on
+    // contact. Resolve a stationary press before performing any such action.
+    // Freehand ink still paints on the first sample.
+    const canHold = pen && pencil.prefs.hold && !readOnly && !space.current && e.button !== 1 && !corner;
+    function startAction() {
+      drag.current = null;
+      if (currentTool.current !== tool) return;
+      if (
+        tool === 'pan' ||
+        readOnly ||
+        space.current ||
+        e.button === 1 ||
+        (finger && pencil.prefs.only)
+      ) {
+        drag.current = { ...base, kind: 'pan', start: local };
         return;
       }
-      if (e.shiftKey && !corner) {
-        const updated = new Map(members);
-        if (updated.has(el)) updated.delete(el);
-        else updated.set(el, { shape: original, version: state.board.get(el)!.v });
-        choose(updated);
+      if (tool === 'erase' || erasing) {
+        if (el && !finger && state.board.get(el)?.value) room.edit(el, null, state.board.get(el)?.v);
+        drag.current = { ...base, kind: 'erase', pendingErase: finger && el ? el : undefined };
         return;
       }
-      const group = members.has(el) ? members : capture(state.board, [el]);
-      choose(group);
-      drag.current = {
-        ...base,
-        kind: corner ? 'resize' : 'move',
-        corner: corner || undefined,
-        members: group,
-        original,
-        draft: { key: el, shape: original, version: state.board.get(el)?.v },
-      };
-      return;
+      const original = el ? state.board.get(el)?.value : null;
+      if (tool === 'select') {
+        if (!el || !original) {
+          if (!e.shiftKey) select('');
+          drag.current = { ...base, kind: 'marquee', additive: e.shiftKey };
+          return;
+        }
+        if (e.shiftKey && !corner) {
+          const updated = new Map(members);
+          if (updated.has(el)) updated.delete(el);
+          else updated.set(el, { shape: original, version: state.board.get(el)!.v });
+          choose(updated);
+          return;
+        }
+        const group = members.has(el) ? members : capture(state.board, [el]);
+        choose(group);
+        drag.current = {
+          ...base,
+          kind: corner ? 'resize' : 'move',
+          corner: corner || undefined,
+          members: group,
+          original,
+          draft: { key: el, shape: original, version: state.board.get(el)?.v },
+        };
+        return;
+      }
+      select('');
+      if (tool === 'text') {
+        if (finger) drag.current = { ...base, kind: 'text' };
+        else write({ ...p, key: uid(), text: '', color, size: 18 + width * 2 });
+        return;
+      }
+      const style = { x: round(p.x), y: round(p.y), color, width };
+      if (tool === 'image') return;
+      const shape: Shape =
+        tool === 'pen'
+          ? { ...style, type: 'pen', points: [inkPoint(0, 0, e, pen && pencil.prefs.pressure)] }
+          : { ...style, type: tool, w: 0, h: 0 };
+      const draft = { key: uid(), shape };
+      const stroke: Drag = { ...base, kind: 'draw', draft, holdDistance: 0 };
+      drag.current = stroke;
+      if (pen && shape.type === 'pen') penCheck.current.contacts++;
+      if (shape.type === 'pen') {
+        liveInk.draw(shape);
+        room.writing();
+      } else setDraft(draft);
     }
-    select('');
-    if (tool === 'text') {
-      if (finger) drag.current = { ...base, kind: 'text' };
-      else write({ ...p, key: uid(), text: '', color, size: 18 + width * 2 });
-      return;
-    }
-    const style = { x: round(p.x), y: round(p.y), color, width };
-    if (tool === 'image') return;
-    const shape: Shape =
-      tool === 'pen'
-        ? { ...style, type: 'pen', points: [inkPoint(0, 0, e, pen && pencil.prefs.pressure)] }
-        : { ...style, type: tool, w: 0, h: 0 };
-    const draft = { key: uid(), shape };
-    const stroke: Drag = { ...base, kind: 'draw', draft, holdDistance: 0 };
-    drag.current = stroke;
-    if (pen && shape.type === 'pen') penCheck.current.contacts++;
-    if (shape.type === 'pen') {
-      liveInk.draw(shape);
-      room.writing();
-    } else setDraft(draft);
-    if (pen && pencil.prefs.hold && tool === 'pen') {
-      window.clearTimeout(hold.current);
+    if (canHold && (tool !== 'pen' || erasing)) {
+      drag.current = { ...base, kind: 'press', start: local, activate: startAction };
+    } else startAction();
+    if (canHold) {
+      const current = drag.current;
       hold.current = window.setTimeout(() => {
-        if (drag.current !== stroke || !svg.current) return;
+        if (!current || drag.current !== current || penId.current !== base.id || !svg.current) return;
         drag.current = null;
         setDraft(null);
         room.cursor(null);
-        quickPalette(local);
+        if (currentTool.current === tool && !document.querySelector('[role=dialog]'))
+          quickPalette(local);
       }, 510);
     }
   }
   function move(e: BoardPointer) {
     if (penId.current !== null && penId.current !== e.pointerId) return;
     if (e.pointerType === 'touch' && !fingers.current.has(e.pointerId)) return;
+    const waiting = drag.current;
+    if (waiting?.kind === 'press' && waiting.id === e.pointerId) {
+      const moved = ({ clientX, clientY }: Pick<BoardPointer, 'clientX' | 'clientY'>) =>
+        Math.hypot(
+          clientX - waiting.origin.x - waiting.start.x,
+          clientY - waiting.origin.y - waiting.start.y,
+        ) > 4;
+      if (!moved(e) && !coalesced(e).some(moved)) return;
+      window.clearTimeout(hold.current);
+      waiting.activate?.();
+    }
     const active = drag.current;
     const origin = active?.id === e.pointerId && active.kind === 'draw' ? active.origin : null;
     const local = origin
@@ -720,7 +755,7 @@ export function Board({
         const target = document.elementFromPoint(e.clientX, e.clientY);
         if (svg.current?.contains(target)) {
           const key = objectAt(target);
-          if (key && state.board.get(key)?.value) room.edit(key, null);
+          if (key && room.read().board.get(key)?.value) room.edit(key, null);
         }
       }
       if (d.draft) {
@@ -808,6 +843,8 @@ export function Board({
     }
   }
   function end(e: BoardPointer, cancel = false) {
+    const waiting = drag.current;
+    if (!cancel && waiting?.kind === 'press' && waiting.id === e.pointerId) waiting.activate?.();
     const d = drag.current;
     // WebKit can omit pointerType when cancelling a contact.
     const pen = penId.current === e.pointerId;
@@ -885,9 +922,10 @@ export function Board({
   // Capture is only a routing aid. In particular a late lostpointercapture
   // can refer to an earlier stroke with the same id. Follow the actual contact
   // through its release, including a release outside the SVG after a transfer.
-  const acceptsInk = useEffectEvent(
-    () => !readOnly && !writer && !space.current && currentTool.current === 'pen',
-  );
+  const penMode = useEffectEvent(() => {
+    if (readOnly || writer || space.current) return false;
+    return currentTool.current === 'pen' ? ('ink' as const) : ('tool' as const);
+  });
   function route(e: BoardPointer) {
     if (e.type === 'pointerdown') return begin(e);
     if (e.type !== 'pointermove') return end(e, e.type === 'pointercancel');
@@ -903,7 +941,7 @@ export function Board({
   useEffect(() => {
     return listenForBoardInput(
       svg.current!,
-      () => acceptsInk(),
+      () => penMode(),
       (event) => routePointer(event),
     );
   }, []);
@@ -1446,6 +1484,19 @@ export function Board({
             <IconButton label="Повторить действие" disabled={!state.redo} onClick={room.redo}>
               <Redo2 />
             </IconButton>
+            {teacher && (
+              <IconButton
+                label="Подозвать к себе"
+                className="gather"
+                disabled={!state.online}
+                onClick={() => {
+                  if (svg.current) void room.gather(sharedArea(svg.current, view));
+                }}
+              >
+                <LocateFixed />
+                <span>Подозвать к себе</span>
+              </IconButton>
+            )}
           </div>
         </>
       )}
@@ -1461,6 +1512,15 @@ export function Board({
         </div>
       )}
       <div className="board-zoom floating">
+        {state.following && (
+          <IconButton
+            className="tracking"
+            label="Перестать следить за планшетом"
+            onClick={() => room.follow(false)}
+          >
+            <Tablet />
+          </IconButton>
+        )}
         <IconButton label="Уменьшить" onClick={() => zoom(1 / 1.2)}>
           <Minus />
         </IconButton>

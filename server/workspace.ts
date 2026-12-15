@@ -16,7 +16,7 @@ export function workspaceRouter(events: Events) {
     const [pairs, lessons, tasks, materials, notices, groups] = await db.$transaction(
       [
         db.pair.findMany({
-          where,
+          where: { ...where, student: { guestSeat: null } },
           select: {
             id: true,
             createdAt: true,
@@ -27,7 +27,7 @@ export function workspaceRouter(events: Events) {
           orderBy: { createdAt: 'desc' },
         }),
         db.lesson.findMany({
-          where: lessonFor(me.id),
+          where: { ...lessonFor(me.id), quick: null },
           include: classList,
           orderBy: { startsAt: 'asc' },
         }),
@@ -52,7 +52,20 @@ export function workspaceRouter(events: Events) {
           },
           orderBy: { createdAt: 'desc' },
         }),
-        db.notice.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' }, take: 80 }),
+        db.notice.findMany({
+          where: { userId: me.id },
+          orderBy: { createdAt: 'desc' },
+          take: 80,
+          select: {
+            id: true,
+            text: true,
+            createdAt: true,
+            read: true,
+            target: true,
+            event: true,
+            slot: true,
+          },
+        }),
         db.studyGroup.findMany({
           where: { teacherId: me.id },
           select: groupView,

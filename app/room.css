@@ -389,15 +389,11 @@
   display: none;
 }
 .video-tile video {
-  object-fit: cover;
+  object-fit: contain;
   position: absolute;
   width: 100%;
   height: 100%;
   inset: 0;
-}
-.video-tile.is-screen video,
-.video-tile.is-expanded video {
-  object-fit: contain;
 }
 .video-tile .mirror {
   transform: scaleX(-1);

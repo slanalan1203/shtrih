@@ -302,9 +302,6 @@
   border-radius: 28px;
   background: radial-gradient(ellipse at 50% 30%, #2d4137, #1b2b22);
 }
-.video-focus .video-stack .video-tile:not(.is-local) video {
-  object-fit: contain;
-}
 .video-focus .video-stack .video-tile:not(.is-local) .avatar {
   scale: 2;
 }
@@ -438,4 +435,93 @@
 }
 .board-wrap:has([data-live-ink][d]) .image-shortcuts {
   display: none;
+}
+
+.tablet-views {
+  display: grid;
+  gap: 10px;
+}
+.tablet-views [role='switch'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 525;
+  padding: 6px 4px;
+  min-height: 38px;
+}
+.tablet-views i {
+  background: var(--secondary-ink);
+  padding: 3px;
+  width: 36px;
+  border-radius: 99px;
+}
+.tablet-views i::after {
+  content: '';
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.tablet-views [aria-checked='true'] i {
+  background: var(--accent);
+}
+.tablet-views [aria-checked='true'] i::after {
+  transform: translateX(15px);
+}
+.board-zoom .tracking,
+.board-history .gather {
+  background: var(--pale);
+  color: var(--accent-deep);
+}
+.board-history .gather span {
+  display: none;
+}
+@media (min-width: 1050px) {
+  .board-history .gather {
+    width: auto;
+    padding: 0 12px;
+    border-radius: 99px;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .board-history .gather span {
+    display: inline;
+  }
+  .board-history .gather svg {
+    width: 17px;
+  }
+}
+.show-request,
+.room-events {
+  position: absolute;
+  z-index: 8;
+  bottom: calc(var(--above-controls) + 10px);
+  left: calc((100% - var(--chat-inset)) / 2);
+  width: max-content;
+  max-width: calc(100% - var(--left) - var(--right));
+  transform: translateX(-50%);
+  font-size: 13px;
+  font-weight: 525;
+}
+.room-events {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.room-events span,
+.show-request {
+  padding: 10px 16px;
+  border-radius: 24px;
+  color: var(--ink);
+  border: var(--hairline);
+  background: var(--bubble-bg);
+  box-shadow: var(--shadow-board);
+  overflow-wrap: anywhere;
+}
+.room-main:has(.call-message, .talk-indicator, .show-request) .room-events {
+  bottom: calc(var(--above-controls) + 84px);
 }

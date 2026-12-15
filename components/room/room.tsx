@@ -61,8 +61,9 @@ export function RoomLoader({ id, boardOnly = false }: { id: string; boardOnly?: 
         api<{ me: Me | null }>('session'),
         api<RoomInfo>('rooms/' + id),
       ]);
-      if (!me || !current) return;
-      if (current) setData({ me, info });
+      const participant = info.guest ?? me;
+      if (!participant || !current) return;
+      setData({ me: participant, info });
     }
     load().catch((e) => {
       if (!current) return;
@@ -299,6 +300,18 @@ function Chat({
     </section>
   );
 }
+function RoomActivity({ room }: { room: Classroom }) {
+  const { activity } = room;
+  const items = useSyncExternalStore(activity.subscribe, activity.read, activity.read);
+  return (
+    <div role="status" aria-live="polite" className="room-events">
+      {items.map(({ key, text }) => (
+        <span key={key}>{text}</span>
+      ))}
+    </div>
+  );
+}
+
 function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }) {
   const [room] = useState(() => new Classroom(info, me, entry === 'board'));
   const state = useSyncExternalStore(room.subscribe, room.read, room.read);
@@ -321,9 +334,9 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
   const router = useRouter();
   const teacher = me.role === 'TEACHER';
   const readOnly = state.status === 'DONE' || state.status === 'CANCELLED';
-  const { lesson, peer } = info;
+  const { lesson, peer } = state.roster ?? info;
   const group = !!lesson.students?.length;
-  const people = participants(me, info);
+  const people = participants(me, state.roster ?? info);
   const remotePeople = people.filter((p) => p.id !== me.id);
   const others = remotePeople.flatMap((person) => {
     const feed = state.peers.find((p) => p.id === person.id);
@@ -438,7 +451,11 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
     expand('');
   };
   function leave() {
-    router.push(readOnly ? '/history' : '/');
+    if (info.guest) {
+      window.location.replace('/join?again=' + lesson.id);
+      return;
+    }
+    router.push(info.quick ? '/?quick=1' : readOnly ? '/history' : '/');
   }
   async function finish() {
     await action.run(async () => {
@@ -449,6 +466,16 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
     });
   }
   const assign = () => router.push('/homework/new/' + lesson.id);
+  if (info.guest && (state.locked || readOnly))
+    return (
+      <main className="full-loading">
+        <Empty
+          icon={Check}
+          title={state.locked || 'Занятие завершено'}
+          hint="Можно закрыть эту вкладку."
+        />
+      </main>
+    );
   if (state.locked)
     return (
       <main className="full-loading">
@@ -509,11 +536,18 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
             <ChevronDown size={14} />
           </button>
         )}
+        {!readOnly && <RoomActivity room={room} />}
+        {focused && state.spotlight && (
+          <button className="show-request floating" onClick={() => chooseMode('mixed')}>
+            <PanelsTopLeft size={17} /> Перейти к преподавателю
+          </button>
+        )}
         {!focused && (
           <Board
             ref={board}
             resume={readOnly ? null : resume}
             alignRequest={alignRequest}
+            teacher={teacher}
             room={room}
             state={state}
             lessonId={lesson.id}
@@ -663,7 +697,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
         )}
         {!tablet && (
           <div className="call-controls">
-            {readOnly && teacher && (
+            {readOnly && teacher && !info.quick && (
               <IconButton label="Задать работу" onClick={assign}>
                 <FilePenLine />
               </IconButton>
@@ -749,19 +783,37 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
             </p>
           )}
           <ThemePicker />
-          {video && (!state.paired || !focused) && (
+          {video && (!info.guest || state.paired) && (!state.paired || !focused) && (
             <div className="device-bottom">
               {state.paired ? (
-                <Button
-                  variant="secondary"
-                  disabled={!state.online || saving}
-                  onClick={() => {
-                    setAlignRequest((n) => n + 1);
-                    setDevices(null);
-                  }}
-                >
-                  <Tablet /> Показать область планшета
-                </Button>
+                <div className="tablet-views">
+                  <Button
+                    variant="secondary"
+                    disabled={!state.online || saving}
+                    onClick={() => {
+                      setAlignRequest((n) => n + 1);
+                      setDevices(null);
+                    }}
+                  >
+                    <Tablet /> Показать область планшета
+                  </Button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!!state.following}
+                    disabled={!state.online}
+                    onClick={() => {
+                      room.follow(!state.following);
+                      if (!state.following) {
+                        setAlignRequest((n) => n + 1);
+                        setDevices(null);
+                      }
+                    }}
+                  >
+                    Следить за планшетом
+                    <i aria-hidden="true" />
+                  </button>
+                </div>
               ) : (
                 <Button variant="secondary" disabled={!state.online} onClick={() => setDevices('pair')}>
                   <Tablet /> Подключить планшет
@@ -778,7 +830,11 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
         <Modal
           close={() => setConfirm(false)}
           title="Выйти из урока?"
-          description="Можно вернуться в кабинет и продолжить позже. Если завершить урок для всех, доска и чат останутся в истории для просмотра."
+          description={
+            info.quick
+              ? 'При выходе ссылка останется активной. Если завершить урок, ссылка перестанет работать, а доска останется у вас в разовых уроках.'
+              : 'Можно вернуться в кабинет и продолжить позже. Если завершить урок для всех, доска и чат останутся в истории для просмотра.'
+          }
         >
           <ErrorNote message={action.error} />
           {saving && <p>Дождитесь сохранения изменений.</p>}
@@ -800,17 +856,24 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
       {finished && (
         <Modal
           title="Занятие завершено"
-          description="Доска и сообщения сохранены. Вы можете выдать домашнюю работу по теме урока."
+          description={
+            info.quick
+              ? 'Гостевая ссылка отключена. Доску можно открыть в разделе «Разовый урок».'
+              : 'Доска и сообщения сохранены. Вы можете выдать домашнюю работу по теме урока.'
+          }
           close={() => setFinished(false)}
         >
           <div className="actions">
             <Button variant="secondary" onClick={leave}>
-              <Check />К истории
+              <Check />
+              {info.quick ? 'К разовым урокам' : 'К истории'}
             </Button>
-            <Button onClick={assign}>
-              <FilePenLine />
-              Задать работу
-            </Button>
+            {!info.quick && (
+              <Button onClick={assign}>
+                <FilePenLine />
+                Задать работу
+              </Button>
+            )}
           </div>
         </Modal>
       )}

@@ -4,6 +4,7 @@ import { initialCall, VideoCall, type CallState } from './call';
 import { BoardJournal, writeBatch } from './outbox';
 import { shortName } from '@/lib/groups';
 import { PeerPositions } from './cursor-motion';
+import { Activity } from './activity';
 import { InkTraffic } from './ink-traffic';
 import {
   records,
@@ -14,7 +15,7 @@ import {
   type Cursor,
 } from '@/lib/board';
 import type { BoardArea, Result, CursorSource, DeviceMode, LinkSocket } from '@/lib/wire';
-import type { ChatMessage, LessonStatus, Me, RoomInfo } from '@/lib/types';
+import type { ChatMessage, Face, LessonStatus, Me, RoomInfo } from '@/lib/types';
 
 const delayedWrite = 'Сохранение задерживается. Повторяем попытку…';
 type Change = { key: string; next: Shape | null; version?: string };
@@ -25,6 +26,9 @@ export type RoomState = CallState & {
   board: BoardPage;
   device?: DeviceMode;
   paired: boolean;
+  roster?: RoomInfo;
+  following?: boolean;
+  spotlight?: { area: BoardArea; at: number };
   previews: Record<string, Shape>;
   pendingInk: ReadonlyMap<string, Shape>;
   messages: ChatMessage[];
@@ -73,7 +77,47 @@ export class Classroom {
     if (!!this.state.nativePending !== pending) this.patch({ nativePending: pending });
   };
   call?: VideoCall;
+  readonly activity = new Activity();
+  private callPatch = (change: Partial<CallState>) => {
+    if (change.attendance) {
+      const people = [this.me, this.info.peer, ...(this.info.lesson.students ?? [])];
+      this.activity.roster(change.attendance, this.me.id, (id) => {
+        const person = people.find((p) => p.id === id);
+        return person ? shortName(person, people) : 'Участник';
+      });
+    }
+    this.patch(change);
+  };
   tabletArea?: BoardArea;
+  private views = new Set<() => void>();
+  watchTablet = (cb: () => void) => {
+    this.views.add(cb);
+    return () => {
+      this.views.delete(cb);
+    };
+  };
+  follow = (following: boolean) => {
+    if (following && (!this.state.paired || this.state.device !== 'call' || !this.writable())) return;
+    if (!!this.state.following !== following) this.patch({ following });
+  };
+  consume = (request: RoomState['spotlight']) => {
+    if (this.state.spotlight === request) this.patch({ spotlight: undefined });
+  };
+  gather = async (area: BoardArea) => {
+    if (this.me.role !== 'TEACHER' || !this.writable() || !this.state.online || !this.socket.connected)
+      return;
+    const run = this.connectedRun;
+    let message: string;
+    try {
+      const reply = await this.socket.timeout(4500).emitWithAck('gather', area);
+      message = reply.ok
+        ? 'Область доски отправлена ученикам'
+        : reply.error || 'Не удалось показать область.';
+    } catch {
+      message = 'Нет ответа. Попробуйте ещё раз.';
+    }
+    if (run === this.connectedRun && this.writable()) this.activity.show(message);
+  };
   shareArea = (area: BoardArea) => {
     if (this.state.online && this.state.paired && this.state.device === 'board' && this.writable())
       this.socket.emit('tabletArea', area);
@@ -101,6 +145,17 @@ export class Classroom {
       redo: false,
     };
   }
+  private visitors = (visitors: Face[]) => {
+    if (!this.info.quick) return;
+    const update = (p: Face) => visitors.find((v) => v.id === p.id) ?? p;
+    const lesson = this.info.lesson;
+    this.info = {
+      ...this.info,
+      peer: update(this.info.peer),
+      lesson: { ...lesson, students: lesson.students?.map(update) },
+    };
+    this.patch({ roster: this.info });
+  };
   subscribe = (cb: () => void) => {
     this.listeners.add(cb);
     return () => {
@@ -143,6 +198,7 @@ export class Classroom {
   connect = () => {
     const socket: LinkSocket = (this.socket = io({
       transports: ['websocket'],
+      auth: this.info.guest ? { guest: this.info.lesson.id } : undefined,
       autoConnect: false,
       forceNew: true,
       reconnectionDelayMax: 4000,
@@ -168,6 +224,7 @@ export class Classroom {
           this.patch({ locked: result.error || 'Нет доступа' });
           return;
         }
+        if (result.visitors) this.visitors(result.visitors);
         this.canBatch = result.boardBatch === true;
         if (result.board && result.board.byteLength > 0)
           Y.applyUpdate(this.doc, new Uint8Array(result.board));
@@ -187,7 +244,7 @@ export class Classroom {
         if (this.writable()) {
           // Do not even ask for media permission until the server has assigned the call.
           if (result.device === 'call') {
-            this.call ??= new VideoCall(socket, this.patch, this.me.id, this.info.lesson.id);
+            this.call ??= new VideoCall(socket, this.callPatch, this.me.id, this.info.lesson.id);
             this.call.ready();
           }
           void this.flush();
@@ -206,14 +263,32 @@ export class Classroom {
       if (!socket.active) this.patch({ locked: e.message });
       else this.patch({ error: 'Связь прервана. Восстанавливаем подключение…' });
     });
-    socket.on('revoked', () => this.lock('Сессия истекла. Войдите снова.'));
+    socket.on('arrival', (person) => this.visitors([person]));
+    socket.on('revoked', () =>
+      this.lock(this.info.guest ? 'Гостевой доступ завершён.' : 'Сессия истекла. Войдите снова.'),
+    );
     socket.on('replaced', () => this.lock('Доска открыта на другом устройстве.'));
     socket.on('paired', (paired) => {
-      if (!paired) this.tabletArea = undefined;
+      if (!paired) {
+        this.tabletArea = undefined;
+        this.follow(false);
+      }
       this.patch({ paired });
     });
     socket.on('tabletArea', (area) => {
       this.tabletArea = area;
+      if (this.state.following) this.views.forEach((f) => f());
+    });
+    socket.on('gather', (area) => {
+      if (this.me.role === 'STUDENT' && this.writable()) {
+        const spotlight = { area, at: Date.now() };
+        this.patch({ spotlight });
+        this.cancelTimer('spotlight');
+        this.timers.set(
+          'spotlight',
+          setTimeout(() => this.consume(spotlight), 60_000),
+        );
+      }
     });
     socket.on('status', this.status);
     socket.on('message', (m) => this.patch({ messages: append(this.state.messages, [m]) }));
@@ -257,7 +332,8 @@ export class Classroom {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
     this.pointers.clear();
-    this.patch({ previews: {}, pendingInk: new Map() });
+    this.activity.clear();
+    this.patch({ previews: {}, pendingInk: new Map(), following: false, spotlight: undefined });
   }
   private receiveCursor = (
     cursor: Cursor | null,

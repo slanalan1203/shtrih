@@ -299,9 +299,12 @@
   gap: 19px;
   position: relative;
 }
-.main-col > .next-card + .agenda .lesson-open .avatar,
-.main-col > .next-card + .agenda .duration svg {
-  display: none;
+.main-col > .next-card + .agenda .lesson-open .timecell {
+  width: 58px;
+  flex: none;
+}
+.main-col > .next-card + .agenda .lesson-open > :is(.avatar, .group-faces) {
+  margin-right: -6px;
 }
 .main-col > .next-card + .agenda .row-marker {
   display: block;
@@ -533,6 +536,9 @@
   .main-col > .next-card + .agenda .lesson-open {
     gap: 11px;
   }
+  .main-col > .next-card + .agenda .lesson-open > :is(.avatar, .group-faces) {
+    margin-right: -2px;
+  }
   .main-col > .next-card + .agenda .lesson-row {
     min-height: 70px;
   }
@@ -540,6 +546,7 @@
     height: 51px;
   }
   .main-col > .next-card + .agenda .lesson-open .timecell {
+    width: 48px;
     min-width: 40px;
   }
   .agenda .timecell b {
@@ -548,9 +555,9 @@
   .lesson-row .person-name {
     font-size: 15px;
   }
-  .lesson-row .btn-icon {
-    width: 36px;
-    height: 36px;
+  .lesson-row > :is(.btn-icon, .open-saved-board) {
+    height: 42px;
+    min-width: 42px;
   }
   .student-table-row .person-name {
     font-size: 16px;
@@ -567,6 +574,18 @@
   }
 }
 @media (max-width: 425px) {
+  .lesson-row > .open-saved-board {
+    width: 42px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .open-saved-board span {
+    display: none;
+  }
+  .lesson-row > .open-saved-board svg {
+    width: 20px;
+    height: 20px;
+  }
   .next-card .formula {
     width: 39%;
     right: -6px;
@@ -613,5 +632,14 @@
   }
   .main-col > .next-card + .agenda .row-marker {
     display: none;
+  }
+  .main-col > .next-card + .agenda .lesson-open {
+    gap: 7px;
+  }
+  .main-col > .next-card + .agenda .lesson-open .timecell {
+    width: 42px;
+  }
+  .main-col > .next-card + .agenda .person-name {
+    font-size: 14px;
   }
 }

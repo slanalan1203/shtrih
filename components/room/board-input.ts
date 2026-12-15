@@ -1,6 +1,6 @@
 // Safari can send both Pointer Events and Touch Events for one Pencil
-// contact. Their IDs do not share a namespace. Only freehand pen input is
-// merged here. Finger gestures and the other tools retain their own IDs.
+// contact. Merge Pencil input independently of the active tool and retain
+// the original hit target. Finger contacts keep their own IDs.
 type Sample = Pick<PointerEvent, 'clientX' | 'clientY' | 'pressure' | 'tiltX' | 'tiltY'>;
 export type BoardPointer = Sample &
   Pick<
@@ -67,7 +67,7 @@ type Contact = {
 
 export function listenForBoardInput(
   canvas: SVGSVGElement,
-  writing: () => boolean,
+  penMode: () => 'ink' | 'tool' | false,
   send: (event: BoardPointer) => void,
 ) {
   const ios =
@@ -90,15 +90,22 @@ export function listenForBoardInput(
 
   // Use one internal ID until release, even if the second stream joins late.
   // Never synthesize DOM events or give recovered contacts pointer capture.
-  function ink(type: string, point: Sample, samples?: readonly Sample[], prediction?: Sample) {
+  function ink(
+    type: string,
+    point: Sample,
+    samples?: readonly Sample[],
+    prediction?: Sample,
+    target?: EventTarget | null,
+    shiftKey = false,
+  ) {
     const pressed = type === 'pointerdown' || type === 'pointermove';
     send({
       type,
       pointerId: -2,
       pointerType: 'pen',
-      target: canvas,
+      target: target || canvas,
       prediction,
-      shiftKey: false,
+      shiftKey,
       button: type === 'pointermove' ? -1 : 0,
       buttons: pressed ? 1 : 0,
       clientX: point.clientX,
@@ -109,7 +116,14 @@ export function listenForBoardInput(
       getCoalescedEvents: samples ? () => samples : undefined,
     });
   }
-  function contact(source: Source, id: number, time: number, point: Sample) {
+  function contact(
+    source: Source,
+    id: number,
+    time: number,
+    point: Sample,
+    target?: EventTarget | null,
+    shiftKey = false,
+  ) {
     if (tail?.source === source) tail = undefined;
     // Match only the other report of a down. Two downs from the same
     // stream always start separate strokes, even within a single frame.
@@ -130,7 +144,7 @@ export function listenForBoardInput(
       clearContact();
     }
     current = { start: point, time, [source]: id };
-    ink('pointerdown', point);
+    ink('pointerdown', point, undefined, undefined, target, shiftKey);
   }
 
   function clearContact() {
@@ -158,7 +172,7 @@ export function listenForBoardInput(
   ) {
     if (trailing(source, id, point, false)) return;
     if (!current) {
-      if (!writing()) return;
+      if (penMode() !== 'ink') return;
       // Recover a missing down from actual contact, including the first
       // coalesced measurement. Never start a stroke from a hover or an up.
       contact(source, id, time, samples?.[0] ?? point);
@@ -215,11 +229,11 @@ export function listenForBoardInput(
       if (e.cancelable) e.preventDefault();
       if (
         e.pointerType === 'pen' &&
-        writing() &&
+        penMode() &&
         !(e.buttons & 32) &&
         (e.button === 0 || (e.button === -1 && held(e)))
       ) {
-        contact('pointer', id, e.timeStamp, e);
+        contact('pointer', id, e.timeStamp, e, e.target, e.shiftKey);
         return;
       }
     } else if (e.pointerType === 'pen' || current?.pointer === id) {
@@ -228,7 +242,7 @@ export function listenForBoardInput(
         return;
       }
       if (e.type === 'pointermove') {
-        if (held(e) && (current || (inside(e.target) && writing()))) {
+        if (held(e) && (current || (inside(e.target) && penMode() === 'ink'))) {
           const samples = coalesced(e);
           progress('pointer', id, e.timeStamp, e, samples.length ? samples : undefined, forecast(e));
           return;
@@ -247,7 +261,8 @@ export function listenForBoardInput(
   }
 
   function touch(e: TouchEvent) {
-    if (!current && !writing()) return;
+    const mode = penMode();
+    if (!current && !mode) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i] as PencilTouch;
       if (t.target && !inside(t.target)) continue;
@@ -255,10 +270,12 @@ export function listenForBoardInput(
       // WebKit's own tap/handwriting gestures. Keep the listener non-passive
       // and restricted to the drawing surface, never menus or text fields.
       const pencil = t.touchType === 'stylus' || (!t.touchType && current?.touch === t.identifier);
-      if (e.cancelable && (pencil || (ios && e.touches.length < 2))) e.preventDefault();
+      if (e.cancelable && (pencil || (ios && mode === 'ink' && e.touches.length < 2)))
+        e.preventDefault();
       if (!pencil) continue;
       const sample = touchSample(t);
-      if (e.type === 'touchstart') contact('touch', t.identifier, e.timeStamp, sample);
+      if (e.type === 'touchstart')
+        contact('touch', t.identifier, e.timeStamp, sample, t.target || e.target, e.shiftKey);
       else if (e.type === 'touchmove') progress('touch', t.identifier, e.timeStamp, sample);
       else finish('touch', t.identifier, sample, e.type === 'touchcancel');
     }

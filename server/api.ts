@@ -1,3 +1,5 @@
+import { quickRouter, guestRouter } from './quick';
+import { telegramRouter, type BotProfile } from './telegram';
 import { groupRouter } from './groups';
 import { taskRouter } from './tasks';
 import { fileRouter } from './files';
@@ -58,7 +60,7 @@ const errors: ErrorRequestHandler = (err, _req, res, _next) => {
   res.status(500).json({ error: 'Не удалось выполнить запрос. Повторите попытку.' });
 };
 
-export function createAPI(events: Events) {
+export function createAPI(events: Events, bot: BotProfile = {}) {
   const api = express.Router();
   api.use((req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -70,7 +72,10 @@ export function createAPI(events: Events) {
     res.json({ ok: true, service: 'shtrih' });
   });
   api.use(express.json({ limit: '160kb' }));
+  api.use(guestRouter(events));
   api.use(authRouter(events));
+  api.use(quickRouter());
+  api.use(telegramRouter(events, bot));
   api.use(workspaceRouter(events));
   api.use(groupRouter(events));
   api.use(lessonRouter(events));

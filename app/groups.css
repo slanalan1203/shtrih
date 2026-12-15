@@ -75,10 +75,6 @@
   max-width: calc(100% - 16px);
   text-overflow: ellipsis;
 }
-.classroom .multi-stack .video-tile.is-spot video,
-.video-focus .multi-stack .video-deck video {
-  object-fit: contain;
-}
 .classroom:not(.video-focus) .multi-stack:not(.mini):not(.enlarged-deck) .video-deck {
   width: clamp(245px, 21vw, 350px);
   grid-auto-rows: clamp(76px, 7vw, 118px);
@@ -109,9 +105,6 @@
 }
 .classroom:not(.video-focus) .multi-stack .video-tile .avatar {
   max-width: 38px;
-}
-.classroom .multi-stack .video-deck[data-count='1'] {
-  grid-template-columns: 1fr;
 }
 .classroom.video-focus .multi-stack .video-deck,
 .classroom:not(.video-focus) .enlarged-deck .video-deck {
@@ -430,6 +423,20 @@
     max-width: calc(100% - var(--left) - var(--right) - 115px);
   }
 }
+/* Before the first pupil joins, use a single camera instead of a two-column row.
+   Only the visible tile should intercept board gestures. */
+.classroom:not(.video-focus) .multi-stack:not(.enlarged-deck) .video-deck[data-count='1'] {
+  display: contents;
+}
+.classroom:not(.video-focus) .multi-stack:not(.enlarged-deck) .video-deck[data-count='1'] .video-tile {
+  flex: none;
+  width: clamp(140px, 16vw, 258px);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+.classroom .multi-stack.enlarged-deck .video-deck.has-spot[data-count='1'] {
+  grid-template-rows: minmax(0, 1fr);
+}
 /* Rosters and scheduling */
 .students-list .panel-top {
   flex-wrap: wrap;
@@ -502,6 +509,15 @@
 .group-faces.compact .avatar + .avatar {
   margin-left: -15px;
   transform: translateY(4px);
+}
+@media (max-width: 640px) {
+  .lesson-open .group-faces.compact {
+    width: 33px;
+  }
+  .lesson-open .group-faces.compact .avatar {
+    width: 24px !important;
+    height: 24px !important;
+  }
 }
 .class-names {
   min-width: 0;
@@ -695,9 +711,6 @@
   }
   .form-stack .class-names {
     flex-wrap: wrap;
-  }
-  .lesson-row .group-faces {
-    display: none;
   }
 }
 @media (max-width: 375px) {

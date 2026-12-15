@@ -467,13 +467,28 @@
   font-size: 14px;
   min-height: 40px;
 }
-.calendar-actions select {
+.calendar-filter {
+  display: inline-flex;
+  position: relative;
+  min-width: 0;
+  max-width: 192px;
+}
+.calendar-filter svg {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--secondary-ink);
+}
+.calendar-filter select {
+  appearance: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
   font-size: 13px;
-  width: auto;
-  max-width: 170px;
   height: 36px;
   min-height: 36px;
-  padding: 6px 12px;
+  padding: 6px 36px 6px 12px;
 }
 .seg,
 .tabs {
@@ -1116,7 +1131,7 @@
     width: 100%;
     gap: 8px;
   }
-  .calendar-actions select {
+  .calendar-filter {
     margin-right: auto;
     max-width: 40%;
   }
@@ -1210,9 +1225,6 @@
     font-size: 12px;
     padding: 0 9px;
   }
-  .lesson-row .btn-sm svg {
-    display: none;
-  }
   .agenda-foot {
     font-size: 12px;
   }
@@ -1232,7 +1244,7 @@
   .calendar-actions {
     flex-wrap: wrap;
   }
-  .calendar-actions select {
+  .calendar-filter {
     order: 3;
     max-width: none;
     flex-basis: 100%;
@@ -1319,8 +1331,8 @@
   }
 }
 @media (max-width: 380px) {
-  .lesson-open .avatar {
-    display: none;
+  .lesson-row .lesson-open {
+    gap: 7px;
   }
   .task-row .avatar {
     display: none;
@@ -1331,4 +1343,79 @@
   .panel-top h2 {
     font-size: 16px;
   }
+}
+.telegram-card,
+.lesson-reminder {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 17px;
+  border-radius: 17px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.telegram-card {
+  background: var(--pale);
+  margin: 4px 0 18px;
+}
+.telegram-card b {
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+.telegram-card > svg,
+.lesson-reminder > svg {
+  color: var(--accent);
+  margin-top: 3px;
+  flex: none;
+}
+.telegram-card p,
+.telegram-off {
+  font-size: 14px;
+  margin-top: 4px;
+  color: var(--secondary-ink);
+  line-height: 1.45;
+}
+.telegram-off {
+  margin-bottom: 15px;
+}
+.telegram-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 13px;
+}
+.telegram-card .text-link {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent);
+}
+.telegram-card .text-link:hover {
+  text-decoration: underline;
+}
+.lesson-reminder {
+  position: fixed;
+  z-index: 12;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  align-items: center;
+  gap: 12px;
+  width: min(382px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  box-shadow: 0 6px 26px #0e19311c;
+  padding: 14px 12px 14px 18px;
+}
+.lesson-reminder button:first-of-type {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  display: grid;
+  font-size: 14px;
+}
+.lesson-reminder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }

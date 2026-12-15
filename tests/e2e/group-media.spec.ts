@@ -50,6 +50,50 @@ async function invite(t: Page, name: string) {
   await t.getByRole('button', { name: 'Наедине · ' + name }).click();
   await expect(t.getByRole('dialog', { name: 'Ждём ответа' })).toBeVisible();
 }
+test('Камера в группе · до входа учеников, вдвоём и после выхода собеседника кадр виден целиком', async ({
+  browser,
+  baseURL,
+}) => {
+  const { t, pages, pupils, ids } = await classPages(browser, baseURL!, 3);
+  const s = pupils[0];
+  const local = t.getByTestId('local-video');
+  const solo = async () => {
+    await expect(t.getByLabel('Участники занятия')).toHaveText('1 из 4');
+    await expect(local).toBeVisible();
+    await expect(local).toHaveCSS('object-fit', 'contain');
+    const box = await local.boundingBox();
+    expect(box!.width / box!.height).toBeCloseTo(16 / 9, 1);
+    expect(box!.width).toBeLessThanOrEqual(260);
+  };
+  try {
+    await t.setViewportSize({ width: 1728, height: 1080 });
+    const path = await lessonPage(t, baseURL!, ids);
+    await t.goto(path);
+    await expect
+      .poll(() => local.evaluate((v) => (v as HTMLVideoElement).videoWidth))
+      .toBeGreaterThan(0);
+    await solo();
+    await t.getByLabel('Развернуть видео').click();
+    await expect(local).toHaveCSS('object-fit', 'contain');
+    await expect(t.locator('.video-deck')).toHaveCount(1);
+    const deck = await t.locator('.video-deck').boundingBox();
+    expect((await local.boundingBox())!.height).toBeGreaterThan(deck!.height * 0.9);
+    await t.getByLabel('Свернуть видео').click();
+    await s.goto(path);
+    await expect(t.locator('.room-events')).toContainText('Вход в звонок · Михаил');
+    await Promise.all([streams(t, 1), streams(s, 1)]);
+    for (const p of [t, s]) {
+      await expect(p.getByTestId('local-video')).toHaveCSS('object-fit', 'contain');
+      await expect(p.getByTestId('remote-video')).toHaveCSS('object-fit', 'contain');
+    }
+    await s.close();
+    await solo();
+    await expect(t.locator('.room-events')).toContainText('Выход из звонка · Михаил');
+  } finally {
+    await closePages(...pages);
+  }
+});
+
 test('Пять участников · каждый видит и слышит остальных, ещё одна доска без камеры, чат и два указателя', async ({
   browser,
   baseURL,

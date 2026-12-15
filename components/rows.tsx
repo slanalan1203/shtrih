@@ -3,7 +3,15 @@ import { Faces } from './groups';
 import { audience } from '@/lib/groups';
 import { lessonPath } from '@/lib/lesson-mode';
 import { ModeChoices } from './entry-modes';
-import { ArrowUpRight, CalendarRange, ChevronRight, Clock3, History, Repeat, Video } from 'lucide-react';
+import {
+  ArrowUpRight,
+  CalendarRange,
+  ChevronRight,
+  Clock3,
+  Presentation,
+  Repeat,
+  Video,
+} from 'lucide-react';
 import { type Lesson, type Task, active, lessonNames, taskNames } from '@/lib/types';
 import { onAir } from '@/lib/lesson-time';
 import { dt, humanDay, clockTime, capitalize, nowIn } from '@/lib/time';
@@ -72,9 +80,16 @@ export function LessonRow({
           )}
         </>
       ) : completed ? (
-        <Button variant="soft" size="sm" onClick={() => go('/room/' + l.id)}>
-          <History />
-          Доска
+        <Button
+          className="open-saved-board"
+          variant="soft"
+          size="sm"
+          aria-label="Доска"
+          title={'Открыть доску урока «' + l.title + '»'}
+          onClick={() => go('/room/' + l.id)}
+        >
+          <Presentation aria-hidden="true" />
+          <span>Доска</span>
         </Button>
       ) : (
         <span className="pill neutral">{lessonNames[l.status]}</span>

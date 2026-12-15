@@ -26,9 +26,18 @@ const app = express();
 const server = createServer(app);
 const { io, events } = startRealtime(server);
 let origin = '';
+const recipients: string[] = [];
 before(async () => {
   await connectDB();
-  app.use('/api', createAPI(events));
+  app.use(
+    '/api',
+    createAPI(events, {
+      username: 'test_bot',
+      send: async (to) => {
+        recipients.push(to);
+      },
+    }),
+  );
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const port = (server.address() as AddressInfo).port;
@@ -190,10 +199,11 @@ test('Планирование серии, конкурентное назнач
   );
   assert.equal((await t('workspace')).data.pairs[0].notes, 'Приватная информация');
 });
-async function enter(cookie: string, lesson: import('../lib/wire').Entry) {
+async function enter(cookie: string, lesson: import('../lib/wire').Entry, guest?: string) {
   const socket: LinkSocket = connect(origin, {
     transports: ['websocket'],
     extraHeaders: { Cookie: cookie, Origin: origin },
+    auth: guest ? { guest } : undefined,
     forceNew: true,
     reconnection: false,
     timeout: 4000,
@@ -544,6 +554,14 @@ test('У планшета нет доступа к сигналам звонка
   a.socket.emit('signal', signal);
   await delivered;
   const area = { x: 170, y: -350, width: 1142, height: 740 };
+  const targets: object[][] = [[], [], [], []];
+  for (const [i, { socket }] of [a, b, c, d].entries())
+    socket.on('gather', (value) => targets[i].push(value));
+  for (const { socket } of [b, d])
+    assert.equal((await socket.timeout(2500).emitWithAck('gather', area)).ok, false);
+  assert.equal((await c.socket.timeout(2500).emitWithAck('gather', { ...area, height: 0 })).ok, false);
+  for (const { socket } of [a, c])
+    assert.equal((await socket.timeout(2500).emitWithAck('gather', area)).ok, true);
   const ownAreas: object[] = [],
     foreignAreas: object[] = [];
   a.socket.on('tabletArea', (value) => ownAreas.push(value));
@@ -560,6 +578,7 @@ test('У планшета нет доступа к сигналам звонка
         .ok,
       true,
     );
+  assert.deepEqual(targets, [[], [area, area], [], [area, area]]);
   const pairing: boolean[] = [];
   a.socket.on('paired', (value) => pairing.push(value));
   const anotherBoard = await join(teacher, 'board');
@@ -990,4 +1009,224 @@ test('Группы · адресные звонки, согласие, разд�
   await sync();
   assert.equal(groups[0].size, 3);
   assert.equal(tabletMedia, 0);
+});
+test('Telegram · одноразовая привязка в том же браузере, только личный чат и отзыв', async () => {
+  const { t, s } = await createPair();
+  const { handleBotMessage } = await import('../server/telegram');
+  const sent: { to: string; body: string; action?: { path: string } }[] = [];
+  const receive = (text: string, chat = 103, type = 'private') =>
+    handleBotMessage(
+      {
+        chat: { id: chat, type },
+        from: { id: chat, first_name: 'Лена' },
+        text,
+        date: Math.floor(Date.now() / 1000),
+      },
+      events,
+      async (to, body, action) => {
+        sent.push({ to, body, action });
+      },
+    );
+  const connect = async () => {
+    const { data } = await s('telegram/connect', {});
+    assert.ok(data.url);
+    return '/start ' + new URL(data.url).searchParams.get('start');
+  };
+  const old = await connect();
+  const pending = await connect();
+  await receive(old);
+  await receive(pending, 103, 'group');
+  assert.equal((await s('telegram')).data.pending, undefined);
+  await receive(pending);
+  const state = (await s('telegram')).data;
+  assert.equal(state.pending.name, 'Лена');
+  assert.equal(state.linked, false);
+  assert.equal(state.chatId, undefined);
+  const accept = { id: state.pending.id };
+  assert.notEqual((await t('telegram/confirm', accept)).code, 200);
+  await receive(pending, 104);
+  assert.equal((await s('telegram/confirm', accept)).code, 200);
+  assert.equal((await s('telegram')).data.linked, true);
+  assert.equal((await t('telegram/test', { chatId: '104' })).code, 409);
+  assert.equal((await s('telegram/test', { chatId: '104' })).code, 200);
+  assert.deepEqual(recipients, ['103']);
+  assert.notEqual((await s('telegram/confirm', accept)).code, 200);
+  await receive('/next');
+  assert.match(sent.at(-1)!.body, /нет|пока/i);
+  await receive('/settings');
+  assert.equal(sent.at(-1)!.action?.path, '/?notices=1');
+  await receive('/stop', 104);
+  assert.equal((await s('telegram')).data.linked, true);
+  await receive('/stop');
+  assert.equal((await s('telegram')).data.linked, false);
+  const invalid = await connect();
+  await s('logout', {});
+  await receive(invalid);
+  assert.match(sent.at(-1)!.body, /недействительна|устарела/i);
+});
+
+test('Напоминания · перенос, часовой пояс, параллельная проверка, повтор доставки и отмена', async () => {
+  const { t, s, pairId } = await createPair();
+  const { db } = await import('../server/database');
+  const { remind, deliver } = await import('../server/reminders');
+  const student = (await s('session')).data.me.id;
+  const teacher = (await t('session')).data.me.id;
+  const chatId = String(Date.now());
+  await db.user.update({ where: { id: student }, data: { timezone: 'Asia/Yekaterinburg' } });
+  await db.telegramAccount.create({ data: { userId: student, chatId } });
+  const title = 'Уравнения ' + randomUUID();
+  const input = { pairId, title, startsAt: '2040-01-03T19:00', duration: 60 };
+  const { id } = (await t('lessons', input)).data[0];
+  const sent: string[] = [];
+  const send = async (target: string, body: string) => {
+    assert.equal(target, chatId);
+    sent.push(body);
+  };
+  const before = Date.parse('2040-01-03T15:45:00Z');
+  const lookup = (userId: string) =>
+    db.notice.findMany({ where: { lessonId: id, userId }, orderBy: { slot: 'asc' } });
+  await deliver(send);
+  assert.match(sent[0], /21:00/);
+  await remind(events, before - 1);
+  assert.equal((await lookup(teacher)).length, 0);
+  await Promise.all([remind(events, before), remind(events, before)]);
+  assert.equal((await lookup(teacher)).length, 1);
+  assert.equal((await lookup(student)).length, 2);
+  assert.equal(
+    (await t('lessons/' + id, { ...input, action: 'move', startsAt: '2040-01-03T20:00' }, 'PATCH')).code,
+    200,
+  );
+  assert.equal((await lookup(teacher)).length, 0);
+  await deliver(send, before);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /22:00/);
+  const later = before + 3600000;
+  await remind(events, later);
+  await deliver(async () => {
+    throw new Error('Временный сбой');
+  }, later);
+  await deliver(send, later + 1);
+  assert.equal(sent.length, 2);
+  await Promise.all([deliver(send, later + 120000), deliver(send, later + 120000)]);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2], /скоро|через|минут/i);
+  await remind(events, later + 900000);
+  await remind(events, later + 901000);
+  assert.deepEqual((await lookup(teacher)).map((n) => n.event).sort(), ['before', 'start']);
+  assert.equal((await t('lessons/' + id, { action: 'cancel' }, 'PATCH')).code, 200);
+  await deliver(send, later + 910000);
+  assert.equal(sent.length, 4);
+  assert.match(sent[3], /отмен/i);
+  await remind(events, later + 911000);
+  assert.equal((await lookup(teacher)).length, 0);
+  assert.ok((await s('workspace')).data.notices.every((n: object) => !('sendAt' in n || 'dedup' in n)));
+  await db.telegramAccount.delete({ where: { userId: student } });
+});
+
+test('Разовый урок · конкурентный вход без аккаунта, изоляция одной доски и закрытие', async () => {
+  const { t, s, pairId } = await createPair();
+  const data = { title: 'Пробное занятие', seats: 1, hours: null };
+  assert.equal((await s('quick', data)).code, 403);
+  assert.equal((await t('quick', { ...data, seats: 5 })).code, 400);
+  const added = await t('quick', data);
+  assert.equal(added.code, 200);
+  const { id, key, expiresAt } = added.data;
+  assert.equal(expiresAt, null);
+  assert.ok(key && id);
+  const [a, b] = [client(), client()];
+  assert.equal((await a('quick')).code, 401);
+  assert.equal((await s('quick')).code, 403);
+  assert.equal((await t('quick')).data[0].key, key);
+  const original = await t('workspace');
+  assert.equal(original.data.pairs.length, 1);
+  assert.equal(original.data.lessons.length, 0);
+  assert.ok(!JSON.stringify(original.data).includes(key));
+  const entry = { key, name: 'Ирина' };
+  for (const guest of [a, b]) {
+    const preview = await guest('quick/preview', { key });
+    assert.equal(preview.code, 200);
+    assert.ok(!JSON.stringify(preview.data).includes(key));
+    assert.equal(preview.data.title, data.title);
+    assert.match(preview.header!, /HttpOnly/);
+  }
+  const joins = await Promise.all([a('quick/join', entry), b('quick/join', entry)]);
+  assert.deepEqual(joins.map((v) => v.code).sort(), [200, 409]);
+  const guest = joins[0].code === 200 ? a : b;
+  const outsider = guest === a ? b : a;
+  assert.notEqual((await outsider('rooms/' + id)).code, 200);
+  assert.equal((await guest('quick/join', entry)).data.id, id);
+  const info = (await guest('rooms/' + id)).data;
+  assert.equal(info.guest.name, 'Ирина');
+  assert.ok(!JSON.stringify(info).includes(key));
+  assert.equal((await t('rooms/' + id)).data.peer.name, 'Ирина');
+  assert.notEqual(
+    (
+      await t('lessons', {
+        title: 'Нет',
+        pairId: info.lesson.pairId,
+        startsAt: '2039-10-10T12:00',
+        duration: 60,
+      })
+    ).code,
+    200,
+  );
+  assert.equal((await guest('workspace')).code, 401);
+  assert.equal((await guest('session')).data.me, null);
+  assert.equal((await guest('telegram')).code, 401);
+  assert.equal((await guest('profile', { name: 'Другое' }, 'PATCH')).code, 401);
+  assert.equal((await guest('lessons/' + id, { action: 'finish' }, 'PATCH')).code, 401);
+  const other = (
+    await t('lessons', { title: 'Личное', pairId, startsAt: '2037-01-01T10:00', duration: 60 })
+  ).data[0];
+  assert.notEqual((await guest('rooms/' + other.id)).code, 200);
+  const cookie = (await guest('session')).cookie;
+  const denied = await enter(cookie, other.id, id);
+  assert.equal(denied.snapshot.ok, false);
+  denied.socket.close();
+  const live = await enter(cookie, id, id);
+  try {
+    assert.equal(live.snapshot.ok, true);
+    assert.equal(
+      (await live.socket.timeout(3000).emitWithAck('chat', { id: randomUUID(), text: 'Здравствуйте' }))
+        .ok,
+      true,
+    );
+    assert.equal((await t('rooms/' + id)).data.messages.length, 1);
+    assert.equal((await t('lessons/' + id, { action: 'finish' }, 'PATCH')).code, 200);
+    assert.equal((await guest('quick/join', entry)).code, 410);
+    assert.notEqual((await guest('rooms/' + id)).code, 200);
+    assert.equal((await t('quick')).data[0].key, null);
+    assert.equal((await t('rooms/' + id)).data.lesson.status, 'DONE');
+  } finally {
+    live.socket.close();
+  }
+});
+
+test('Разовая ссылка · четыре разных гостя, истечение и защита чужого урока', async () => {
+  const { t } = await createPair();
+  const second = client();
+  await second('register', account());
+  const { id, key, expiresAt } = (await t('quick', { title: 'Разбор', seats: 4, hours: 3 })).data;
+  assert.ok(Math.abs(Date.parse(expiresAt) - Date.now() - 3 * 3600000) < 60000);
+  assert.equal((await second('quick')).data.length, 0);
+  assert.notEqual((await second('lessons/' + id, { action: 'finish' }, 'PATCH')).code, 200);
+  const visitors = Array.from({ length: 5 }, client);
+  for (const guest of visitors) await guest('quick/preview', { key });
+  const all = await Promise.all(
+    visitors.map((p, i) => p('quick/join', { key, name: 'Гость ' + (i + 1) })),
+  );
+  assert.deepEqual(all.map((v) => v.code).sort(), [200, 200, 200, 200, 409]);
+  const guest = visitors[all.findIndex((v) => v.code === 200)];
+  const roster = (await guest('rooms/' + id)).data.lesson.students;
+  assert.equal(new Set(roster.map((p: { id: string }) => p.id)).size, 4);
+  const { db } = await import('../server/database');
+  await db.quickLesson.update({
+    where: { lessonId: id },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  });
+  assert.equal((await guest('quick/preview', { key })).code, 410);
+  assert.notEqual((await guest('rooms/' + id)).code, 200);
+  const { expireQuick } = await import('../server/quick');
+  await expireQuick(events);
+  assert.equal((await t('rooms/' + id)).data.lesson.status, 'DONE');
 });
