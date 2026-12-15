@@ -3,7 +3,7 @@ import type { LessonMode } from '@/lib/lesson-mode';
 
 const modes = [
   { id: 'mixed', label: 'Звонок и доска', hint: 'Видео рядом с общей доской', Icon: PanelsTopLeft },
-  { id: 'board', label: 'Только доска', hint: 'Без камеры и микрофона', Icon: Tablet },
+  { id: 'board', label: 'Только доска', hint: 'Доска и чат без звонка', Icon: Tablet },
   { id: 'call', label: 'Только звонок', hint: 'Крупное видео и чат', Icon: Video },
 ] as const;
 

@@ -450,6 +450,18 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
     setSeen(state.messages.length);
     expand('');
   };
+  const unread = chat ? 0 : state.messages.slice(seen).filter((m) => m.authorId !== me.id).length;
+  const chatButton = (
+    <IconButton
+      label="Чат занятия"
+      aria-pressed={chat}
+      onClick={toggleChat}
+      className={cn(chat && 'on', 'chat-toggle')}
+    >
+      <MessageCircle />
+      {unread > 0 && <b>{unread}</b>}
+    </IconButton>
+  );
   function leave() {
     if (info.guest) {
       window.location.replace('/join?again=' + lesson.id);
@@ -523,18 +535,22 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
           </div>
         )}
         {tablet && (
-          <button
-            className="tablet-status floating"
-            type="button"
-            aria-label="Только доска"
-            title="Только доска · сменить режим"
-            aria-haspopup="dialog"
-            onClick={() => setDevices('modes')}
-          >
-            {state.paired ? <MonitorCheck size={18} /> : <Tablet size={17} />}
-            <span>Только доска</span>
-            <ChevronDown size={14} />
-          </button>
+          <div className="tablet-actions floating">
+            <button
+              className="tablet-status"
+              type="button"
+              aria-label="Только доска"
+              title="Только доска · сменить режим"
+              aria-haspopup="dialog"
+              onClick={() => setDevices('modes')}
+            >
+              {state.paired ? <MonitorCheck size={18} /> : <Tablet size={17} />}
+              <span>Только доска</span>
+              <ChevronDown size={14} />
+            </button>
+            <i aria-hidden />
+            {chatButton}
+          </div>
         )}
         {!readOnly && <RoomActivity room={room} />}
         {focused && state.spotlight && (
@@ -662,7 +678,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
             Включить звук
           </Button>
         )}
-        {chat && !tablet && (
+        {chat && (
           <Chat
             room={room}
             state={state}
@@ -748,15 +764,7 @@ function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }
                 </IconButton>
               </>
             )}
-            <IconButton
-              label="Чат занятия"
-              aria-pressed={chat}
-              onClick={toggleChat}
-              className={cn(chat && 'on', 'chat-toggle')}
-            >
-              <MessageCircle />
-              {!chat && state.messages.length > seen && <b>{state.messages.length - seen}</b>}
-            </IconButton>
+            {chatButton}
           </div>
         )}
       </div>

@@ -86,20 +86,8 @@
 .tool-erase {
   cursor: cell;
 }
-.board-editor {
-  position: absolute;
-  background: var(--editor-bg);
-  min-height: 65px;
-  width: min(270px, 75%);
-  line-height: 1.3;
-}
-
 .board-surface {
   overscroll-behavior: none;
-}
-.board-editor {
-  z-index: 6;
-  box-shadow: var(--shadow-board);
 }
 .floating,
 .video-stack,
@@ -800,6 +788,19 @@
   width: 39px;
   height: 39px;
 }
+[data-selection-outline] {
+  stroke: var(--accent);
+  opacity: 0.58;
+  vector-effect: non-scaling-stroke;
+}
+.board-grip {
+  fill: var(--bubble-bg);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+[data-resize]:hover .board-grip {
+  fill: var(--accent);
+}
 .selection-frame,
 .board-marquee {
   stroke: var(--accent);
@@ -852,8 +853,7 @@
   .classroom {
     --button: 42px;
   }
-  .room-chat form textarea,
-  .board-editor {
+  .room-chat form textarea {
     font-size: 16px;
   }
   .image-shortcuts kbd {

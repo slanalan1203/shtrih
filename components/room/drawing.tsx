@@ -1,6 +1,8 @@
 import { memo } from 'react';
+import { layoutText, lineHeight, textFamily } from '@/lib/board-text';
 import { diameter, inkPath, linePath } from '@/lib/ink';
-import { bounds, translated, type BoardRecord, type Shape, type Point } from '@/lib/board';
+import type { Transform } from './transform';
+import { bounds, type BoardRecord, type Shape, type Point } from '@/lib/board';
 export type View = Point & { scale: number };
 
 export function world(p: Point, view: View) {
@@ -47,23 +49,43 @@ export const Drawing = memo(function Drawing({
           </g>
         );
       }
-      case 'text':
+      case 'text': {
+        const { lines } = layoutText(s);
+        const x = s.x + (s.align === 'right' ? b.w : s.align === 'center' ? b.w / 2 : 0);
         return (
-          <text
-            x={s.x}
-            y={s.y}
-            fontSize={s.size}
-            fill={s.color}
-            stroke="none"
-            style={{ whiteSpace: 'pre' }}
-          >
-            {s.text.split('\n').map((line, i) => (
-              <tspan key={i} x={s.x} y={s.y + s.size * (1 + i * 1.3)}>
-                {line}
-              </tspan>
-            ))}
-          </text>
+          <>
+            {objectId && (
+              <rect
+                className="text-hit"
+                x={s.x}
+                y={s.y}
+                width={b.w}
+                height={b.h}
+                fill="transparent"
+                stroke="none"
+              />
+            )}
+            <text
+              x={x}
+              y={s.y}
+              fontFamily={textFamily}
+              fontSize={s.size}
+              fontWeight={s.bold ? 700 : 400}
+              fontStyle={s.italic ? 'italic' : 'normal'}
+              textAnchor={s.align === 'right' ? 'end' : s.align === 'center' ? 'middle' : 'start'}
+              fill={s.color}
+              stroke="none"
+              style={{ whiteSpace: 'pre' }}
+            >
+              {lines.map(({ value, start }, i) => (
+                <tspan key={start} x={x} y={s.y + s.size * (1 + i * lineHeight)}>
+                  {value}
+                </tspan>
+              ))}
+            </text>
+          </>
         );
+      }
       case 'image':
         return <image href={'/api/files/' + s.assetId} x={b.x} y={b.y} width={b.w} height={b.h} />;
       case 'ellipse':
@@ -114,6 +136,7 @@ export const Drawing = memo(function Drawing({
       {content()}
       {selected && (
         <rect
+          data-selection-outline=""
           x={b.x - 6}
           y={b.y - 6}
           width={b.w + 12}
@@ -134,28 +157,34 @@ type Batch = {
   draft?: string;
   writer?: string;
   selected?: ReadonlyMap<string, unknown>;
-  dx?: number;
-  dy?: number;
+  preview?: Transform;
 };
 
 // Appending a stroke only rebuilds the tail of a long lesson. A record's
 // version identifies its immutable content even after the server echoes it.
 export const DrawingBatch = memo(
-  function DrawingBatch({ items, draft, writer, selected, dx, dy }: Batch) {
+  function DrawingBatch({ items, draft, writer, selected, preview }: Batch) {
     return items.map(([id, record]) => {
       if (id === draft || id === writer || !record.value) return null;
       const active = selected?.has(id);
-      return (
+      const change = active ? preview : undefined;
+      const drawing = (
         <Drawing
           key={id}
           objectId={id}
-          shape={
-            active && dx !== undefined && dy !== undefined
-              ? translated(record.value, { x: dx, y: dy })
-              : record.value
-          }
-          selected={active}
+          shape={change && 'shape' in change ? change.shape : record.value}
+          selected={active && selected!.size > 1}
         />
+      );
+      return change && 'scale' in change ? (
+        <g
+          key={id}
+          transform={'translate(' + change.x + ' ' + change.y + ') scale(' + change.scale + ')'}
+        >
+          {drawing}
+        </g>
+      ) : (
+        drawing
       );
     });
   },
@@ -163,8 +192,7 @@ export const DrawingBatch = memo(
     a.draft === b.draft &&
     a.writer === b.writer &&
     a.selected === b.selected &&
-    a.dx === b.dx &&
-    a.dy === b.dy &&
+    a.preview === b.preview &&
     a.items.length === b.items.length &&
     a.items.every(([id, record], i) => id === b.items[i][0] && record.v === b.items[i][1].v),
 );

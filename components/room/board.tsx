@@ -35,9 +35,15 @@ import {
   Palette,
   X,
 } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { caretAt, layoutText, lineHeight } from '@/lib/board-text';
+import { TextEditor, type EditorHandle, type TextSession } from './text-editor';
+import { writingWidth, placePaste, revealText } from './text-placement';
 import {
   colors,
-  translated,
+  bounds,
+  textLimit,
+  type BoardText,
   type BoardRecord,
   type BoardTool,
   type Point,
@@ -62,7 +68,7 @@ import {
 import { PencilSettings, usePencil, usePencilActions } from './pencil';
 import { legacyInk, usePencilKit } from './pencil-kit';
 import { useImages } from './use-images';
-import { corners, resizeImage, type Corner } from './image-geometry';
+import { planTransform, transformed, type Handle, type Transform } from './transform';
 import { IconButton, cn } from '../ui';
 import { Drawing, DrawingBatch, magnify, world, type View } from './drawing';
 import { fitView, visibleArea, sharedArea } from './viewport';
@@ -92,21 +98,17 @@ type Drag = {
   additive?: boolean;
   pendingErase?: string;
   holdDistance?: number;
-  corner?: Corner;
+  handle?: Handle;
+  box?: Box;
+  preview?: Transform;
+  objectId?: string;
   start: Point;
   view: View;
   id: number;
   draft?: Draft;
-  original?: Shape;
   origin: Point;
 };
-type Writer = Point & {
-  key: string;
-  text: string;
-  version?: string;
-  color: (typeof colors)[number];
-  size: number;
-};
+type Lettering = Pick<BoardText, 'size' | 'bold' | 'italic' | 'align'> & { color?: BoardText['color'] };
 export type BoardSettings = {
   view: View;
   tool: BoardTool;
@@ -153,7 +155,8 @@ export function Board({
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
-  const textInput = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<EditorHandle>(null);
+  const lastTextTap = useRef<{ key: string; time: number; point: Point } | null>(null);
   const [view, applyView] = useState<View>(resume?.view ?? { x: 0, y: 0, scale: 1 });
   const setView = useCallback(
     (next: View | ((v: View) => View)) => {
@@ -210,12 +213,66 @@ export function Board({
   const [shapesOpen, setShapesOpen] = useState(false);
   const [nativePaste, setNativePaste] = useState(false);
   const atPixel = (p: Point) => ({ x: p.x * view.scale + view.x, y: p.y * view.scale + view.y });
-  const [writer, write] = useState<Writer | null>(null);
+  const [writer, write] = useState<TextSession | null>(null);
+  const [lettering, setLettering] = useState<Lettering>({ size: 24 });
+  const newText = useCallback(
+    (point: Point, text = ''): BoardText => ({
+      ...point,
+      type: 'text',
+      text,
+      width: 1,
+      ...lettering,
+      color: lettering.color ?? color,
+    }),
+    [lettering, color],
+  );
+  const startText = useCallback(
+    (key?: string, point?: Point, touch = false, boxWidth?: number) => {
+      if (!svg.current || readOnly) return;
+      const record = key ? room.read().board.get(key) : null;
+      const existing = record?.value?.type === 'text' ? record.value : null;
+      if (!existing && (key || !point)) return;
+      const initial = existing ?? { ...newText(point!), ...(boxWidth ? { boxWidth } : {}) };
+      const area = visibleArea(svg.current);
+      const moved = revealText(initial, area, view);
+      if (moved !== view) setView(moved);
+      const limit = Math.max(
+        layoutText(initial).w,
+        writingWidth(area, view, {
+          x: initial.x * moved.scale + moved.x,
+          y: initial.y * moved.scale + moved.y,
+        }),
+      );
+      setInsertAt(null);
+      setPalette(false);
+      setShapesOpen(false);
+      setSettings(false);
+      lastTextTap.current = null;
+      // Keep focus inside the initiating pointer/key event so iPadOS opens
+      // the keyboard even when the editor is created by a native listener.
+      flushSync(() =>
+        write({
+          key: key ?? uid(),
+          version: record?.v,
+          initial,
+          limit,
+          touch:
+            touch || navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches,
+          caret: existing && point ? caretAt(initial, point) : initial.text.length,
+        }),
+      );
+    },
+    [newText, readOnly, room, view, setSettings, setView],
+  );
+  const [preview, setPreview] = useState<Transform>();
   const [draft, assignDraft] = useState<Draft | null>(null);
   const [liveInk] = useState(() => new LiveInk());
   const setDraft = useCallback(
     (value: Draft | null) => {
-      if (!value) liveInk.clear();
+      if (!value) {
+        liveInk.clear();
+        setPreview(undefined);
+      }
       assignDraft(value);
     },
     [liveInk],
@@ -237,21 +294,12 @@ export function Board({
     },
     onText(value, target) {
       if (!svg.current || readOnly) return;
-      const text = value.replace(/\r\n?/g, '\n').trim();
-      if (!text || text.length > 1400) return setError('Вставьте от 1 до 1400 символов за раз.');
+      const text = value.replace(/\r\n?/g, '\n');
+      if (!text.trim() || text.length > textLimit)
+        return setError('Вставьте от 1 до ' + textLimit + ' символов за раз.');
       const area = visibleArea(svg.current);
-      const size = 18 + width * 2;
-      const origin = target ?? {
-        x:
-          area.left +
-          Math.min(
-            area.availableWidth / 3,
-            Math.max(0, (area.availableWidth - text.length * size * 0.6 * view.scale) / 2),
-          ),
-        y: area.top + area.availableHeight * 0.4,
-      };
       const key = uid();
-      room.edit(key, { type: 'text', ...world(origin, view), text, size, width: 1, color });
+      room.edit(key, placePaste(newText({ x: 0, y: 0 }, text), area, view, target));
       setError('');
       setInsertAt(null);
       setPalette(false);
@@ -361,12 +409,7 @@ export function Board({
     }
     return groups;
   }, [state.board]);
-  const writerKey = writer?.key;
-  useEffect(() => {
-    if (!writerKey) return;
-    const frame = requestAnimationFrame(() => textInput.current?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
-  }, [writerKey]);
+  const writerKey = readOnly ? undefined : writer?.key;
   function relative(x: number, y: number) {
     const rect = svg.current!.getBoundingClientRect();
     return { x: x - rect.left, y: y - rect.top };
@@ -433,6 +476,18 @@ export function Board({
         document.querySelector('[role=dialog]')
       )
         return;
+      if (
+        e.key === 'Enter' &&
+        !e.repeat &&
+        currentTool.current === 'select' &&
+        selected &&
+        members.get(selected)?.shape.type === 'text' &&
+        !(e.target as HTMLElement)?.closest('button')
+      ) {
+        e.preventDefault();
+        startText(selected);
+        return;
+      }
       if (e.code === 'Space' && !(e.target as HTMLElement)?.closest('button')) {
         e.preventDefault();
         space.current = true;
@@ -512,6 +567,8 @@ export function Board({
     room,
     select,
     members,
+    selected,
+    startText,
     deleteChosen,
     state.online,
     setTool,
@@ -548,7 +605,7 @@ export function Board({
     setShapesOpen(false);
     setMarquee(null);
     if (writer) {
-      finishText();
+      editor.current?.commit();
       return;
     }
     setPalette(false);
@@ -557,8 +614,8 @@ export function Board({
     const p = world(local, view);
     const corner = (e.target as Element)
       .closest('[data-resize]')
-      ?.getAttribute('data-resize') as Corner | null;
-    const el = corner ? selected : objectAt(e.target);
+      ?.getAttribute('data-resize') as Handle | null;
+    const el = corner ? (members.keys().next().value ?? null) : objectAt(e.target);
     if (e.isTrusted) {
       try {
         svg.current!.setPointerCapture(e.pointerId);
@@ -627,7 +684,7 @@ export function Board({
         readOnly ||
         space.current ||
         e.button === 1 ||
-        (finger && pencil.prefs.only)
+        (finger && pencil.prefs.only && !corner)
       ) {
         drag.current = { ...base, kind: 'pan', start: local };
         return;
@@ -656,17 +713,20 @@ export function Board({
         drag.current = {
           ...base,
           kind: corner ? 'resize' : 'move',
-          corner: corner || undefined,
+          handle: corner || undefined,
           members: group,
-          original,
-          draft: { key: el, shape: original, version: state.board.get(el)?.v },
+          box: extent(group)!,
+          objectId: el,
         };
         return;
       }
       select('');
       if (tool === 'text') {
-        if (finger) drag.current = { ...base, kind: 'text' };
-        else write({ ...p, key: uid(), text: '', color, size: 18 + width * 2 });
+        drag.current = {
+          ...base,
+          kind: 'text',
+          objectId: original?.type === 'text' && el ? el : undefined,
+        };
         return;
       }
       const style = { x: round(p.x), y: round(p.y), color, width };
@@ -737,6 +797,15 @@ export function Board({
     const d = active,
       p = world(local, origin ? active!.view : view);
     if (d && d.id === e.pointerId) {
+      if (d.kind === 'text' && !d.objectId) {
+        const w = Math.abs(p.x - d.start.x);
+        setMarquee(
+          w * d.view.scale >= 40
+            ? { x: Math.min(d.start.x, p.x), y: d.start.y, w, h: lettering.size * lineHeight }
+            : null,
+        );
+        return;
+      }
       if (d.kind === 'marquee') {
         setMarquee(rectangle(d.start, p));
         return;
@@ -758,14 +827,19 @@ export function Board({
           if (key && room.read().board.get(key)?.value) room.edit(key, null);
         }
       }
+      if (d.members && d.box) {
+        const delta = { x: round(p.x - d.start.x), y: round(p.y - d.start.y) };
+        d.preview =
+          Math.hypot(delta.x, delta.y) * d.view.scale < 2
+            ? undefined
+            : planTransform(d.members, d.box, d.handle, delta, d.view.scale, e.shiftKey);
+        setPreview(d.preview);
+      }
       if (d.draft) {
         const s = d.draft.shape;
         let x = round(p.x - d.start.x),
           y = round(p.y - d.start.y);
-        if (d.corner && d.original?.type === 'image')
-          d.draft.shape = resizeImage(d.original, d.corner, x, y, d.view.scale);
-        else if (d.original) d.draft.shape = translated(d.original, { x, y });
-        else if (s.type === 'pen') {
+        if (s.type === 'pen') {
           // This private buffer only becomes immutable once the pointer is lifted.
           const points = s.points;
           const events =
@@ -835,7 +909,7 @@ export function Board({
           }
           d.draft.shape = { ...s, w: x, h: y };
         }
-        if (d.original || s.type !== 'pen') setDraft({ ...d.draft });
+        if (s.type !== 'pen') setDraft({ ...d.draft });
       }
     }
     if (e.type === 'pointermove' && !readOnly) {
@@ -854,8 +928,7 @@ export function Board({
     if (
       !cancel &&
       d?.id === e.pointerId &&
-      (d.kind === 'draw' || d.kind === 'move' || d.kind === 'resize') &&
-      (finger || pen)
+      ((d.kind === 'draw' && (finger || pen)) || d.kind === 'move' || d.kind === 'resize')
     )
       move(e);
     if (pen) {
@@ -886,32 +959,56 @@ export function Board({
     }
     if (!cancel && d.pendingErase && state.board.get(d.pendingErase)?.value)
       room.edit(d.pendingErase, null);
-    if (!cancel && d.kind === 'text')
-      write({ ...d.start, key: uid(), text: '', color, size: 18 + width * 2 });
+    if (d.kind === 'text') {
+      setMarquee(null);
+      if (!cancel) {
+        const p = world(relative(e.clientX, e.clientY), d.view);
+        const w = Math.abs(p.x - d.start.x);
+        const column = !d.objectId && w * d.view.scale >= 40;
+        startText(
+          d.objectId,
+          column ? { x: Math.min(d.start.x, p.x), y: d.start.y } : d.start,
+          finger || pen,
+          column ? w : undefined,
+        );
+      }
+    }
+    if (
+      !cancel &&
+      (finger || pen) &&
+      d.kind === 'move' &&
+      d.objectId &&
+      !d.preview &&
+      d.members?.size === 1 &&
+      d.members.get(d.objectId)?.shape.type === 'text'
+    ) {
+      const last = lastTextTap.current;
+      const time = performance.now();
+      if (
+        last &&
+        last.key === d.objectId &&
+        time - last.time < 380 &&
+        Math.hypot(last.point.x - d.start.x, last.point.y - d.start.y) * d.view.scale < 25
+      )
+        startText(d.objectId, d.start, finger || pen);
+      else lastTextTap.current = { key: d.objectId, time, point: d.start };
+    }
+    if (!cancel && d.members && d.preview) {
+      const change = d.preview;
+      room.editMany(
+        [...d.members].map(([key, { shape, version }]) => ({
+          key,
+          version,
+          next: transformed(shape, change),
+        })),
+      );
+      choose(capture(room.read().board, d.members.keys()));
+    }
     if (!cancel && d.draft) {
       const { key, shape } = d.draft;
-      if (
-        d.original
-          ? d.original.x !== shape.x ||
-            d.original.y !== shape.y ||
-            (d.original.type === 'image' && shape.type === 'image' && d.original.w !== shape.w)
-          : !('w' in shape) || Math.hypot(shape.w, shape.h) > 2
-      ) {
-        if (d.members && d.original) {
-          const delta = { x: shape.x - d.original.x, y: shape.y - d.original.y };
-          room.editMany(
-            [...d.members].map(([id, m]) => ({
-              key: id,
-              version: m.version,
-              next: id === key ? shape : translated(m.shape, delta),
-            })),
-          );
-          choose(capture(room.read().board, d.members.keys()));
-        } else {
-          room.edit(key, shape, d.draft.version);
-          if (pen && !d.original && shape.type === 'pen' && room.read().board.has(key))
-            penCheck.current.strokes++;
-        }
+      if (!('w' in shape) || Math.hypot(shape.w, shape.h) > 2) {
+        room.edit(key, shape, d.draft.version);
+        if (pen && shape.type === 'pen' && room.read().board.has(key)) penCheck.current.strokes++;
       }
     }
     drag.current = null;
@@ -979,27 +1076,68 @@ export function Board({
       penCheck.current.strokes++;
     },
   });
-  function finishText() {
-    if (!writer) return;
-    if (writer.text.trim()) {
-      const { key, version, ...data } = writer;
-      room.edit(key, { type: 'text', ...data, width: 1, text: data.text.trim() }, version);
-    }
-    write(null);
+  function insertDraft() {
+    const saved = state.textDraft;
+    if (!saved || !svg.current || readOnly) return;
+    const target = atPixel({ x: saved.x, y: saved.y + layoutText(saved).h + 32 / view.scale });
+    const area = visibleArea(svg.current);
+    const copy = placePaste(saved, area, view, target);
+    const key = uid();
+    room.edit(key, copy);
+    if (!room.read().board.has(key)) return;
+    room.discardText();
+    setTool('select');
+    select(key);
   }
-  const selection =
-    selected && !readOnly && tool === 'select'
-      ? draft?.key === selected
-        ? draft.shape
-        : state.board.get(selected)?.value
-      : null;
+  function finishText(next?: BoardText) {
+    if (!writer) return;
+    write(null);
+    if (!next || readOnly) return;
+    const { key, version, initial } = writer;
+    if (!next.text.trim()) {
+      if (version) room.edit(key, null, version);
+      select('');
+      return;
+    }
+    const changed =
+      !version ||
+      next.text !== initial.text ||
+      next.size !== initial.size ||
+      next.color !== initial.color ||
+      !!next.italic !== !!initial.italic ||
+      !!next.bold !== !!initial.bold ||
+      (next.align ?? 'left') !== (initial.align ?? 'left');
+    if (changed) {
+      room.edit(key, next, version);
+      if (svg.current) {
+        const moved = revealText(next, visibleArea(svg.current), view);
+        if (moved !== view) setView(moved);
+      }
+    }
+    if (!version) {
+      const { size, color, italic, bold, align } = next;
+      setLettering({ size, color, italic, bold, align });
+    }
+    setTool('select');
+    select(key);
+  }
   const showSelection = tool === 'select' && !writer && !readOnly && !marquee;
-  const groupBox = showSelection && members.size ? extent(members) : null;
-  const moving = draft && members.get(draft.key);
-  const offset =
-    draft && moving ? { x: draft.shape.x - moving.shape.x, y: draft.shape.y - moving.shape.y } : null;
-  const offsetX = offset?.x,
-    offsetY = offset?.y;
+  const selection = showSelection && selected ? members.get(selected)?.shape : undefined;
+  const frameShape = preview && 'shape' in preview ? preview.shape : selection;
+  const baseBox = useMemo(() => extent(members), [members]);
+  const groupBox =
+    showSelection && baseBox
+      ? preview
+        ? 'shape' in preview
+          ? bounds(preview.shape)
+          : {
+              x: baseBox.x * preview.scale + preview.x,
+              y: baseBox.y * preview.scale + preview.y,
+              w: baseBox.w * preview.scale,
+              h: baseBox.h * preview.scale,
+            }
+        : baseBox
+      : null;
   const drawings = useMemo(
     () =>
       items.map((group, index) => (
@@ -1008,12 +1146,11 @@ export function Board({
           items={group}
           draft={draft?.key}
           writer={writerKey}
-          selected={showSelection && members.size > 1 ? members : undefined}
-          dx={offsetX}
-          dy={offsetY}
+          selected={showSelection && members.size ? members : undefined}
+          preview={preview}
         />
       )),
-    [items, draft?.key, writerKey, offsetX, offsetY, members, showSelection],
+    [items, draft?.key, writerKey, preview, members, showSelection],
   );
   const grid = 24 * view.scale * Math.max(1, Math.ceil(0.5 / view.scale));
   return (
@@ -1049,11 +1186,11 @@ export function Board({
             openInsert(world(relative(e.clientX, e.clientY), view), objectAt(e.target));
         }}
         onDoubleClick={(e) => {
-          if (readOnly || tool !== 'select') return;
+          if (readOnly || writer || tool !== 'select') return;
           // Pointer capture retargets the double-click to the canvas in Chromium.
           const key = objectAt(document.elementFromPoint(e.clientX, e.clientY)) ?? objectAt(e.target);
           const s = key && state.board.get(key)?.value;
-          if (key && s && s.type === 'text') write({ ...s, key, version: state.board.get(key)?.v });
+          if (key && s && s.type === 'text') startText(key, world(relative(e.clientX, e.clientY), view));
         }}
       >
         <defs>
@@ -1080,56 +1217,7 @@ export function Board({
           />
           {draft && <Drawing shape={draft.shape} />}
           {marquee && <Frame box={marquee} scale={view.scale} active />}
-          {groupBox && selection?.type !== 'image' && (
-            <Frame
-              box={
-                offset ? { ...groupBox, x: groupBox.x + offset.x, y: groupBox.y + offset.y } : groupBox
-              }
-              scale={view.scale}
-            />
-          )}
-          {selection?.type === 'image' && (
-            <g className="image-selection" aria-hidden="true">
-              <rect
-                x={selection.x}
-                y={selection.y}
-                width={selection.w}
-                height={selection.h}
-                fill="none"
-                stroke="#4659ed"
-                strokeWidth={1.75}
-                vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
-              />
-              {corners.map((corner) => {
-                const x = selection.x + (corner.endsWith('e') ? selection.w : 0);
-                const y = selection.y + (corner.startsWith('s') ? selection.h : 0);
-                return (
-                  <g
-                    key={corner}
-                    data-resize={corner}
-                    transform={'translate(' + x + ' ' + y + ') scale(' + 1 / view.scale + ')'}
-                    style={{
-                      cursor: corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize',
-                    }}
-                  >
-                    <title>Потяните за угол, чтобы изменить размер</title>
-                    <rect x={-13} y={-13} width={26} height={26} fill="transparent" />
-                    <rect
-                      x={-5}
-                      y={-5}
-                      width={10}
-                      height={10}
-                      rx={2.5}
-                      fill="white"
-                      stroke="#4659ed"
-                      strokeWidth={2}
-                    />
-                  </g>
-                );
-              })}
-            </g>
-          )}
+          {groupBox && <Frame box={groupBox} scale={view.scale} item={frameShape} />}
           <g data-preview="" pointerEvents="none">
             {[...state.pendingInk].map(([key, shape]) => (
               <Drawing key={key} shape={shape} />
@@ -1150,29 +1238,8 @@ export function Board({
           width: tool === 'erase' ? 25 : Math.max(7, width * view.scale),
         }}
       />
-      {writer && (
-        <textarea
-          ref={textInput}
-          aria-label="Текст на доске"
-          maxLength={1400}
-          className="board-editor"
-          value={writer.text}
-          style={{
-            left: Math.max(8, Math.min(writer.x * view.scale + view.x, svg.current!.clientWidth - 210)),
-            top: Math.max(8, Math.min(writer.y * view.scale + view.y, svg.current!.clientHeight - 100)),
-            fontSize: Math.min(42, writer.size * view.scale),
-            color: displayInk(writer.color),
-          }}
-          onChange={(e) => write({ ...writer, text: e.target.value })}
-          onBlur={finishText}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') write(null);
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              finishText();
-            }
-          }}
-        />
+      {writer && !readOnly && (
+        <TextEditor key={writer.key} ref={editor} session={writer} view={view} finish={finishText} />
       )}
       <PeerCursors positions={room.pointers} peer={peer} view={view} />
       {!readOnly && (
@@ -1210,6 +1277,11 @@ export function Board({
                     <ImagePlus size={18} />
                     <span>Фото</span>
                   </button>
+                  {selection?.type === 'text' && (
+                    <IconButton label="Редактировать текст" onClick={() => startText(selected)}>
+                      <Pencil />
+                    </IconButton>
+                  )}
                   {members.size > 0 && (
                     <IconButton
                       label="Удалить выделение"
@@ -1229,23 +1301,45 @@ export function Board({
               </IconButton>
             </BoardBubble>
           )}
-          {groupBox && !draft && !palette && !pencil.settings && !insertAt && !shapesOpen && (
-            <BoardBubble anchor={groupBox} view={view} label={'Выбрано объектов · ' + members.size}>
-              <button
-                type="button"
-                className="remove-selection"
-                aria-label={members.size === 1 ? 'Удалить объект' : 'Удалить выделенные объекты'}
-                onClick={deleteChosen}
+          {groupBox &&
+            !draft &&
+            !preview &&
+            !palette &&
+            !pencil.settings &&
+            !insertAt &&
+            !shapesOpen && (
+              <BoardBubble
+                anchor={groupBox}
+                gap={selection?.type === 'image' ? 15 : 32}
+                view={view}
+                label={'Выбрано объектов · ' + members.size}
               >
-                <Trash2 size={17} />
-                <span className="delete-caption">Удалить</span>
-                {members.size > 1 && <span>{members.size}</span>}
-              </button>
-              <IconButton label="Снять выделение" onClick={() => select('')}>
-                <X />
-              </IconButton>
-            </BoardBubble>
-          )}
+                {selection?.type === 'text' && (
+                  <button
+                    type="button"
+                    className="edit-selection"
+                    aria-label="Редактировать текст"
+                    onClick={() => startText(selected)}
+                  >
+                    <Pencil size={17} />
+                    <span>Изменить</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="remove-selection"
+                  aria-label={members.size === 1 ? 'Удалить объект' : 'Удалить выделенные объекты'}
+                  onClick={deleteChosen}
+                >
+                  <Trash2 size={17} />
+                  <span className="delete-caption">Удалить</span>
+                  {members.size > 1 && <span>{members.size}</span>}
+                </button>
+                <IconButton label="Снять выделение" onClick={() => select('')}>
+                  <X />
+                </IconButton>
+              </BoardBubble>
+            )}
           <div className="board-tools floating" role="toolbar" aria-label="Инструменты доски">
             {tools.map(([key, title, Icon, shortcut]) => (
               <IconButton
@@ -1357,6 +1451,7 @@ export function Board({
           {pencil.settings && <PencilSettings pencil={pencil} checkPen={checkPen} />}
           {tool === 'select' &&
             !members.size &&
+            !writer &&
             !marquee &&
             !insertAt &&
             !!items.length &&
@@ -1444,6 +1539,7 @@ export function Board({
                     style={{ background: displayInk(c) }}
                     onClick={() => {
                       setColor(c);
+                      if (tool === 'text') setLettering((old) => ({ ...old, color: c }));
                       if (paletteAt && (tool === 'erase' || tool === 'select' || tool === 'pan'))
                         setTool('pen');
                     }}
@@ -1538,6 +1634,16 @@ export function Board({
           <Maximize2 />
         </IconButton>
       </div>
+      {state.textDraft && !readOnly && !writer && !error && !images.progress && (
+        <div className="room-warning draft-copy" role="status">
+          <button type="button" onClick={insertDraft}>
+            Добавить мой текст копией
+          </button>
+          <IconButton label="Убрать черновик" onClick={room.discardText}>
+            <X />
+          </IconButton>
+        </div>
+      )}
       {(error || images.progress || exporting) && (
         <div
           className={cn('room-warning', (images.progress || exporting) && 'image-progress')}

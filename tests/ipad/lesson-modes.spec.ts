@@ -58,6 +58,41 @@ test('Три режима на телефоне и iPad помещаются н�
     await expect(page.locator('.classroom')).toHaveAttribute('data-sync', 'saved');
     await expect(page.locator('.classroom')).toHaveAttribute('data-layout', 'board');
     await expect(page.locator('.video-stack,video,audio,.room-warning')).toHaveCount(0);
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [844, 390],
+      [834, 1194],
+      [1194, 834],
+    ]) {
+      await page.setViewportSize({ width, height });
+      expect(
+        await page.locator('.tablet-actions').evaluate((el) => {
+          const title = document.querySelector('.room-header')!.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          return (
+            r.left >= title.right + 3 &&
+            r.right <= innerWidth &&
+            [...el.querySelectorAll('button')].every((b) => {
+              const box = b.getBoundingClientRect();
+              return b.contains(
+                document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
+              );
+            })
+          );
+        }),
+        String(width),
+      ).toBe(true);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'phone-board-chat-button');
+    await page.getByLabel('Чат занятия').tap();
+    const message = page.getByLabel('Сообщение', { exact: true });
+    await message.fill('Можно задать вопрос с телефона?');
+    await page.getByLabel('Отправить', { exact: true }).tap();
+    await expect(page.getByRole('log')).toContainText('Можно задать вопрос с телефона?');
+    await page.getByLabel('Скрыть чат').tap();
+    await expect(page.locator('.video-stack,video,audio,.room-warning')).toHaveCount(0);
     await page.getByLabel('Только доска', { exact: true }).tap();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toHaveCount(1);

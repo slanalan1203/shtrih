@@ -1,10 +1,14 @@
 import { z } from 'zod';
+import { layoutText } from './board-text';
 import type * as Y from 'yjs';
 export const colors = ['#212943', '#4659ed', '#009e86', '#f06b39', '#da407f', '#9256d9'] as const;
 export const coordinate = z.number().finite().min(-10000000).max(10000000);
 export const point = z.object({ x: coordinate, y: coordinate });
 const style = point.extend({ color: z.enum(colors), width: z.number().min(1).max(16) });
 const box = style.extend({ w: coordinate, h: coordinate });
+export const minTextSize = 10;
+export const maxTextSize = 256;
+export const textLimit = 1400;
 export const shape = z.discriminatedUnion('type', [
   style.extend({
     type: z.literal('pen'),
@@ -20,8 +24,17 @@ export const shape = z.discriminatedUnion('type', [
   }),
   style.extend({
     type: z.literal('text'),
-    text: z.string().min(1).max(1400),
-    size: z.number().min(10).max(100),
+    text: z.string().min(1).max(textLimit),
+    size: z.number().min(minTextSize).max(maxTextSize),
+    bold: z.boolean().optional(),
+    italic: z.boolean().optional(),
+    align: z.enum(['left', 'center', 'right']).optional(),
+    boxWidth: z.number().finite().positive().max(10000000).optional(),
+    // UTF-16 offsets of soft line starts. Explicit newlines remain in text.
+    breaks: z
+      .array(z.number().int().positive().lt(textLimit))
+      .max(textLimit - 1)
+      .optional(),
   }),
   box.extend({ type: z.literal('line') }),
   box.extend({ type: z.literal('arrow') }),
@@ -44,6 +57,7 @@ export const cursor = point.extend({
 });
 export type Point = z.infer<typeof point>;
 export type Shape = z.infer<typeof shape>;
+export type BoardText = Extract<Shape, { type: 'text' }>;
 export type Command = z.infer<typeof command>;
 export type Cursor = z.infer<typeof cursor>;
 export type BoardRecord = { v: string; value: Shape | null; order: number };
@@ -69,13 +83,8 @@ export function bounds(s: Shape) {
     };
   }
   if (s.type === 'text') {
-    const lines = s.text.split('\n');
-    return {
-      x: s.x,
-      y: s.y,
-      w: Math.max(...lines.map((s) => s.length)) * s.size * 0.6,
-      h: lines.length * s.size * 1.3,
-    };
+    const { w, h } = layoutText(s);
+    return { x: s.x, y: s.y, w, h };
   }
   return {
     x: Math.min(s.x, s.x + s.w),

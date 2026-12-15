@@ -9,6 +9,7 @@ import { InkTraffic } from './ink-traffic';
 import {
   records,
   type BoardRecord,
+  type BoardText,
   type Command,
   type BoardPage,
   type Shape,
@@ -32,6 +33,7 @@ export type RoomState = CallState & {
   previews: Record<string, Shape>;
   pendingInk: ReadonlyMap<string, Shape>;
   messages: ChatMessage[];
+  textDraft?: BoardText;
   status: LessonStatus;
   unsaved: number;
   nativePending?: boolean;
@@ -495,6 +497,12 @@ export class Classroom {
       if (!op.prev && op.next?.type === 'pen' && this.socket.connected) {
         this.socket.emit('cursor', { x: 0, y: 0, preview: null, inkId: op.key });
       }
+      // A stale version may be noticed only after reconnecting. Preserve
+      // the last unsent text, never an older value followed by a deletion.
+      const last = this.queue.findLast((c) => c.key === op.key) ?? op;
+      const saved = this.doc.getMap<BoardRecord>('shapes').get(op.key)?.value;
+      if (last.next?.type === 'text' && (saved?.type !== 'text' || saved.text !== last.next.text))
+        this.patch({ textDraft: last.next });
       this.queue = this.queue.filter((c) => c.key !== op.key);
       // A conflict on one member must not erase the other members' undo history.
       for (const list of [this.history, this.future]) {
@@ -531,7 +539,11 @@ export class Classroom {
     if (!this.writable() || !changes.length) return;
     const edits = new Map(changes.map((change) => [change.key, change]));
     if (changes.some(({ key, version }) => version && this.state.board.get(key)?.v !== version)) {
-      this.patch({ error: 'Собеседник изменил объект. Ваше действие не применено.' });
+      const next = changes[0].next;
+      this.patch({
+        ...(changes.length === 1 && next?.type === 'text' ? { textDraft: next } : {}),
+        error: 'Собеседник изменил объект. Ваше действие не применено.',
+      });
       return;
     }
     const group: HistoryGroup = new Map();
@@ -582,6 +594,7 @@ export class Classroom {
       .emitWithAck('chat', { id: crypto.randomUUID(), text });
     if (!answer.ok) throw new Error(answer.error);
   };
+  discardText = () => this.patch({ textDraft: undefined });
   dismiss = () => this.patch({ error: '', deviceError: '' });
   reconnect = () => {
     if (!this.socket.connected) this.socket.connect();

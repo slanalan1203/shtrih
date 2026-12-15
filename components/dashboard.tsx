@@ -162,7 +162,10 @@ function NextLesson({ lesson: l, now }: { lesson?: Lesson; now: number }) {
                 <PanelsTopLeft /> Звонок и доска
               </Button>
               <div className="mode-alternatives">
-                <button onClick={() => go(lessonPath(l.id, 'board'))} title="Без камеры и микрофона">
+                <button
+                  onClick={() => go(lessonPath(l.id, 'board'))}
+                  title="Доска и чат без камеры и микрофона"
+                >
                   <Tablet size={16} /> Только доска
                 </button>
                 <button onClick={() => go(lessonPath(l.id, 'call'))} title="Крупное видео и чат">

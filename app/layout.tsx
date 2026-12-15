@@ -6,6 +6,7 @@ import './globals.css';
 import './auth.css';
 import './workspace.css';
 import './room.css';
+import './board-text.css';
 import './shell.css';
 import './today.css';
 import './hybrid.css';

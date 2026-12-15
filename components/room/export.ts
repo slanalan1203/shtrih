@@ -12,6 +12,7 @@ export async function downloadBoard(canvas: SVGSVGElement, title: string) {
   const layer = canvas.querySelector<SVGGElement>('[data-drawings]');
   if (!layer?.querySelector('[data-shape-id]')) throw new Error('На доске ещё нет записей.');
   const copy = layer.cloneNode(true) as SVGGElement;
+  for (const outline of copy.querySelectorAll('[data-selection-outline]')) outline.remove();
   const bounds = layer.getBBox();
   const data = new Map<string, string>();
   let total = 0;

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { bounds, type Point, type BoardPage, type Shape } from '@/lib/board';
 import type { View } from './drawing';
+import { corners } from './image-geometry';
+import type { Handle } from './transform';
 import { visibleArea } from './viewport';
 
 export type Box = Point & { w: number; h: number };
@@ -56,19 +58,102 @@ export function extent(members: Members): Box | null {
   return { x, y, w: x1 - x, h: y1 - y };
 }
 
-export function Frame({ box, scale, active = false }: { box: Box; scale: number; active?: boolean }) {
-  const pad = active ? 0 : 6 / scale;
+function Grip({ id, x, y, scale }: { id: Handle; x: number; y: number; scale: number }) {
+  const endpoint = id === 'start' || id === 'end';
+  const horizontal = id === 'e' || id === 'w';
+  const cursor = endpoint
+    ? 'crosshair'
+    : horizontal
+      ? 'ew-resize'
+      : id.length === 1
+        ? 'ns-resize'
+        : id === 'se' || id === 'nw'
+          ? 'nwse-resize'
+          : 'nesw-resize';
   return (
-    <rect
-      className={active ? 'board-marquee' : 'selection-frame'}
-      x={box.x - pad}
-      y={box.y - pad}
-      width={box.w + pad * 2}
-      height={box.h + pad * 2}
-      rx={5 / scale}
-      pointerEvents="none"
-      vectorEffect="non-scaling-stroke"
-    />
+    <g
+      data-resize={id}
+      transform={'translate(' + x + ' ' + y + ') scale(' + 1 / scale + ')'}
+      style={{ cursor }}
+    >
+      <title>{endpoint ? 'Переместить конец линии' : 'Потяните, чтобы изменить размер'}</title>
+      <rect x={-14} y={-14} width={28} height={28} fill="transparent" />
+      {endpoint ? (
+        <circle r={5.5} className="board-grip" />
+      ) : (
+        <rect
+          className="board-grip"
+          x={-5}
+          y={-5}
+          width={10}
+          height={10}
+          rx={id.length === 1 ? 5 : 2.5}
+        />
+      )}
+    </g>
+  );
+}
+
+export function Frame({
+  box,
+  scale,
+  item,
+  active = false,
+}: {
+  box: Box;
+  scale: number;
+  item?: Shape | null;
+  active?: boolean;
+}) {
+  if (!active && item && (item.type === 'line' || item.type === 'arrow')) {
+    const angle = Math.atan2(item.h, item.w);
+    const extra = Math.max(0, 20 / scale - Math.hypot(item.w, item.h) / 2);
+    const dx = Math.cos(angle) * extra,
+      dy = Math.sin(angle) * extra;
+    return (
+      <g aria-hidden="true">
+        <Grip id="start" scale={scale} x={item.x - dx} y={item.y - dy} />
+        <Grip id="end" scale={scale} x={item.x + item.w + dx} y={item.y + item.h + dy} />
+      </g>
+    );
+  }
+  // Keep the touch targets outside ink. Even a single dot must have a centre
+  // where it can be grabbed and moved without starting a resize.
+  const pad =
+    active || item?.type === 'image'
+      ? 0
+      : Math.max(14, 20 - (Math.min(box.w, box.h) * scale) / 2) / scale;
+  const padY = item?.type === 'text' ? Math.max(pad, 28 / scale - box.h / 2) : pad;
+  const x = box.x - pad,
+    y = box.y - padY,
+    w = box.w + 2 * pad,
+    h = box.h + 2 * padY;
+  const boxShape = item?.type === 'rect' || item?.type === 'ellipse';
+  const grips: Handle[] = active ? [] : [...corners];
+  if (!active && (boxShape || item?.type === 'text') && h * scale >= 52) grips.push('w', 'e');
+  if (!active && boxShape && w * scale >= 58) grips.push('n', 's');
+  return (
+    <g aria-hidden="true">
+      <rect
+        className={active ? 'board-marquee' : 'selection-frame'}
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        rx={4 / scale}
+        pointerEvents="none"
+        vectorEffect="non-scaling-stroke"
+      />
+      {grips.map((id) => (
+        <Grip
+          key={id}
+          id={id}
+          scale={scale}
+          x={x + (id.includes('e') ? w : id.includes('w') ? 0 : w / 2)}
+          y={y + (id.includes('s') ? h : id.includes('n') ? 0 : h / 2)}
+        />
+      ))}
+    </g>
   );
 }
 
@@ -79,11 +164,13 @@ export function BoardBubble({
   view,
   children,
   label,
+  gap = 15,
 }: {
   anchor: Box;
   view: View;
   children: ReactNode;
   label: string;
+  gap?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { x, y, w, h } = anchor;
@@ -100,11 +187,11 @@ export function BoardBubble({
       const top = area.availableHeight < height ? 8 : area.top;
       const right = left === 8 ? svg.clientWidth - 8 : left + area.availableWidth;
       const bottom = top === 8 ? svg.clientHeight - 8 : top + area.availableHeight;
-      const above = y * scale + ty - height - 15;
-      const below = (y + h) * scale + ty + 15;
+      const above = y * scale + ty - height - gap;
+      const below = (y + h) * scale + ty + gap;
       // Beside a tall selection, keep the space above it free for a neighbouring photo.
-      const after = (x + w) * scale + tx + 12;
-      const before = x * scale + tx - 12 - width;
+      const after = (x + w) * scale + tx + gap;
+      const before = x * scale + tx - gap - width;
       const beside = h * scale > height * 2 && (after + width <= right || before >= left);
       const x0 = beside
         ? after + width <= right
@@ -128,7 +215,7 @@ export function BoardBubble({
     ])
       observer.observe(node);
     return () => observer.disconnect();
-  }, [x, y, w, h, tx, ty, scale]);
+  }, [x, y, w, h, tx, ty, scale, gap]);
   return (
     <div ref={ref} className="board-context floating" role="group" aria-label={label}>
       {children}
