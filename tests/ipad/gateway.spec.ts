@@ -73,7 +73,8 @@ test('Вход по PIN через локальный HTTPS, защищённа�
     await expect(peer.locator('.classroom')).toHaveAttribute('data-sync', 'saved');
     expect(peer.url()).toBe(roomUrl);
     expect(sockets.some((u) => u.startsWith('wss://127.0.0.1:3456/socket.io/'))).toBe(true);
-    await peer.getByLabel('Подключить планшет').click();
+    await peer.getByLabel('Режим занятия').tap();
+    await peer.getByRole('button', { name: 'Подключить планшет' }).tap();
     const qr = peer.getByRole('img', { name: 'QR-код доски занятия' });
     await expect(qr).toBeVisible();
     if (process.env.VISUAL_DIR)
@@ -105,8 +106,8 @@ test('Вход по PIN через локальный HTTPS, защищённа�
       await expect(tablet.locator('.classroom')).toHaveAttribute('data-device', 'board');
       await expect(tablet.locator('.video-stack,video,audio,.room-warning')).toHaveCount(0);
       await expect(peer.getByRole('dialog')).toHaveCount(0);
-      await expect(peer.getByRole('button', { name: 'Показать доску' })).toBeVisible();
-      await peer.getByRole('button', { name: 'Показать доску' }).tap();
+      await expect(peer.locator('.classroom')).toHaveAttribute('data-layout', 'mixed');
+      await expect(peer.getByTestId('canvas')).toBeVisible();
       await draw(tablet, 280, 250, 'Карандаш');
       await expect(peer.locator('[data-shape-id]')).toHaveCount(1);
       await expect(page.locator('[data-shape-id]')).toHaveCount(1);

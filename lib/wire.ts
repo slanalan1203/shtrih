@@ -42,7 +42,7 @@ export interface ServerEvents {
   call: (id: string, config: RTCConfiguration) => void;
   left: () => void;
   signal: (signal: Signal) => void;
-  cursor: (cursor: Cursor | null, source: CursorSource) => void;
+  cursor: (cursor: Cursor | null, source: CursorSource, pen?: string) => void;
   update: (data: Uint8Array | ArrayBuffer) => void;
   message: (message: ChatMessage) => void;
 }

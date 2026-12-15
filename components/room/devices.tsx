@@ -1,19 +1,12 @@
 import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, Link2, Monitor, Tablet, Video } from 'lucide-react';
+import { Check, Link2, Monitor, Tablet } from 'lucide-react';
+import { lessonPath } from '@/lib/lesson-mode';
 import { Button, Modal } from '../ui';
 
-export function PairTablet({
-  lessonId,
-  close,
-  saving,
-}: {
-  lessonId: string;
-  close: () => void;
-  saving: boolean;
-}) {
+export function PairTablet({ lessonId, close }: { lessonId: string; close: () => void }) {
   const [copied, copy] = useState<'copied' | 'manual' | ''>('');
-  const link = window.location.origin + '/room/' + lessonId + '/board';
+  const link = window.location.origin + lessonPath(lessonId, 'board');
   const loopback =
     location.protocol === 'http:' &&
     ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
@@ -77,47 +70,6 @@ export function PairTablet({
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      <div className="device-bottom">
-        <Button variant="ghost" disabled={saving} onClick={() => window.location.replace(link)}>
-          <Tablet /> Только доска на этом устройстве
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-export function BoardInfo({
-  lessonId,
-  paired,
-  saving,
-  close,
-}: {
-  lessonId: string;
-  paired: boolean;
-  saving: boolean;
-  close: () => void;
-}) {
-  return (
-    <Modal
-      title="Только доска"
-      description={
-        paired
-          ? 'Камера, звук и чат остались на другом устройстве. Все участники видят ваши записи. Можно выйти с планшета, звонок продолжится.'
-          : 'Здесь можно писать без камеры и микрофона. Чтобы начать звонок, войдите в этот же урок на ноутбуке под своим аккаунтом.'
-      }
-      close={close}
-    >
-      <div className="actions">
-        {!paired && (
-          <Button
-            variant="secondary"
-            disabled={saving}
-            onClick={() => window.location.replace('/room/' + lessonId)}
-          >
-            <Video /> Войти со звонком здесь
-          </Button>
-        )}
-        <Button onClick={close}>К доске</Button>
-      </div>
     </Modal>
   );
 }

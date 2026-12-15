@@ -11,8 +11,9 @@ import {
   Globe2,
   PenLine,
   Repeat,
-  Tablet,
 } from 'lucide-react';
+import { lessonPath } from '@/lib/lesson-mode';
+import { ModeChoices } from './entry-modes';
 import { onAir, phase } from '@/lib/lesson-time';
 import { active, lessonNames, type Lesson } from '@/lib/types';
 import { capitalize, dayOfLessons, dt, fieldTime, monthGrid, nowIn } from '@/lib/time';
@@ -270,39 +271,35 @@ function LessonDetail({ lesson: l, close }: { lesson: Lesson; close: () => void 
           </div>
         </>
       ) : (
-        <div className="actions">
-          {teacher && canEdit && (
-            <>
-              <Button variant="ghost" className="cancel-link" onClick={() => setConfirm(true)}>
-                Отменить занятие
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  close();
-                  modal({ type: 'lesson', id: l.id });
-                }}
-              >
-                <PenLine />
-                Перенести
-              </Button>
-            </>
-          )}
+        <>
           {active(l) && (
-            <Button
-              variant={l.myCallOpen ? 'primary' : 'secondary'}
-              onClick={() => go('/room/' + l.id + '/board')}
-            >
-              <Tablet />
-              Только доска
-            </Button>
+            <ModeChoices callTaken={l.myCallOpen} onChoose={(mode) => go(lessonPath(l.id, mode))} />
           )}
-          {l.status !== 'CANCELLED' && !l.myCallOpen && (
-            <Button onClick={() => go('/room/' + l.id)}>
-              {active(l) ? 'Войти в урок' : 'Открыть доску'}
-            </Button>
+          {((teacher && canEdit) || l.status === 'DONE') && (
+            <div className="actions">
+              {teacher && canEdit && (
+                <>
+                  <Button variant="ghost" className="cancel-link" onClick={() => setConfirm(true)}>
+                    Отменить занятие
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      close();
+                      modal({ type: 'lesson', id: l.id });
+                    }}
+                  >
+                    <PenLine />
+                    Перенести
+                  </Button>
+                </>
+              )}
+              {l.status === 'DONE' && (
+                <Button onClick={() => go(lessonPath(l.id, 'mixed'))}>Открыть доску</Button>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </Modal>
   );

@@ -1,5 +1,14 @@
 'use client';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useImperativeHandle,
+  type Ref,
+} from 'react';
 import {
   ArrowUpRight,
   Circle,
@@ -34,6 +43,7 @@ import {
 } from '@/lib/board';
 import { messageOf } from '@/lib/http';
 import { inkPoint } from '@/lib/ink';
+import { PeerCursors } from './peer-cursors';
 import { LiveInk } from './live-ink';
 import { coalesced, listenForBoardInput, type BoardPointer } from './board-input';
 import { Fingers } from './fingers';
@@ -91,13 +101,21 @@ type Writer = Point & {
   color: (typeof colors)[number];
   size: number;
 };
+export type BoardSettings = {
+  view: View;
+  tool: BoardTool;
+  color: (typeof colors)[number];
+  width: number;
+};
 type Props = {
+  ref: Ref<BoardSettings>;
+  resume: BoardSettings | null;
   room: Classroom;
   state: RoomState;
   lessonId: string;
   title: string;
   peer: string;
-  concealed: boolean;
+  alignRequest: number;
   readOnly: boolean;
   setUploading: (n: number) => void;
 };
@@ -113,13 +131,24 @@ function objectAt(target: EventTarget | null) {
     : null;
 }
 
-export function Board({ room, state, lessonId, title, peer, readOnly, setUploading, concealed }: Props) {
+export function Board({
+  ref,
+  resume,
+  room,
+  state,
+  lessonId,
+  title,
+  peer,
+  readOnly,
+  setUploading,
+  alignRequest,
+}: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
-  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
-  const [tool, changeTool] = useState<BoardTool>(readOnly ? 'pan' : 'pen');
-  const currentTool = useRef<BoardTool>(readOnly ? 'pan' : 'pen');
+  const [view, setView] = useState<View>(resume?.view ?? { x: 0, y: 0, scale: 1 });
+  const [tool, changeTool] = useState<BoardTool>(readOnly ? 'pan' : (resume?.tool ?? 'pen'));
+  const currentTool = useRef<BoardTool>(tool);
   const previousTool = useRef<BoardTool>('pen');
   const pencil = usePencil();
   const { setSettings } = pencil;
@@ -138,8 +167,9 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
     },
     [setSettings],
   );
-  const [color, setColor] = useState<(typeof colors)[number]>(colors[0]);
-  const [width, setWidth] = useState(3);
+  const [color, setColor] = useState<(typeof colors)[number]>(resume?.color ?? colors[0]);
+  const [width, setWidth] = useState(resume?.width ?? 3);
+  useImperativeHandle(ref, () => ({ view, tool, color, width }), [view, tool, color, width]);
   const [palette, setPalette] = useState(false);
   const [paletteAt, setPaletteAt] = useState<Point | null>(null);
   const [chosen, choose] = useState<Members>(noSelection);
@@ -236,7 +266,6 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
   }
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
-  const lastCursor = useRef(0);
   const fingers = useRef(new Fingers());
   const penId = useRef<number | null>(null);
   const penTip = useRef<HTMLDivElement>(null);
@@ -294,7 +323,6 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
   }
   usePencilActions((action, position) => {
     if (
-      concealed ||
       readOnly ||
       (drag.current && drag.current.kind !== 'pan' && action !== 'eraser' && action !== 'previous') ||
       writer ||
@@ -353,26 +381,19 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
       resize.disconnect();
     };
   }, [room, readOnly, state.paired, state.device, view]);
-  const wasHidden = useRef(concealed);
+  // The tablet publishes an area, but it never takes over this viewport.
+  // Align on explicit request or when opening the board from a full-screen call.
+  const aligned = useRef<number | null>(resume && !state.paired ? alignRequest : null);
   useEffect(() => {
-    const returning = wasHidden.current && !concealed;
-    wasHidden.current = concealed;
-    if (!returning || readOnly || !state.paired) return;
+    if (aligned.current === alignRequest || !state.online) return;
     const frame = requestAnimationFrame(() => {
+      aligned.current = alignRequest;
       if (!svg.current || drag.current) return;
-      setView(room.tabletArea ? centerArea(svg.current, room.tabletArea) : fitView(svg.current));
+      const area = !readOnly && state.device === 'call' && state.paired && room.tabletArea;
+      setView(area ? centerArea(svg.current, area) : fitView(svg.current));
     });
     return () => cancelAnimationFrame(frame);
-  }, [concealed, room, readOnly, state.paired]);
-  const initialView = useRef(false);
-  useEffect(() => {
-    if (initialView.current || !state.online) return;
-    const frame = requestAnimationFrame(() => {
-      initialView.current = true;
-      if (!drag.current) fit();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [state.online]);
+  }, [alignRequest, room, readOnly, state.online, state.device, state.paired]);
   useEffect(
     () =>
       listenForNavigation(
@@ -400,7 +421,6 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (
-        concealed ||
         (e.target as HTMLElement)?.closest('textarea,input,select,[role=dialog],[contenteditable]') ||
         document.querySelector('[role=dialog]')
       )
@@ -480,7 +500,6 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
       document.removeEventListener('visibilitychange', hide);
     };
   }, [
-    concealed,
     readOnly,
     room,
     select,
@@ -782,8 +801,7 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
         if (d.original || s.type !== 'pen') setDraft({ ...d.draft });
       }
     }
-    if (e.type === 'pointermove' && !readOnly && performance.now() - lastCursor.current > 34) {
-      lastCursor.current = performance.now();
+    if (e.type === 'pointermove' && !readOnly) {
       room.cursor({ ...p, preview: d?.kind === 'draw' ? d.draft?.shape : null });
     }
   }
@@ -866,7 +884,7 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
   // can refer to an earlier stroke with the same id. Follow the actual contact
   // through its release, including a release outside the SVG after a transfer.
   const acceptsInk = useEffectEvent(
-    () => !readOnly && !concealed && !writer && !space.current && currentTool.current === 'pen',
+    () => !readOnly && !writer && !space.current && currentTool.current === 'pen',
   );
   function route(e: BoardPointer) {
     if (e.type === 'pointerdown') return begin(e);
@@ -897,7 +915,7 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
     width,
     pressure: pencil.prefs.pressure,
     hover: pencil.prefs.hover,
-    enabled: pencil.prefs.kit && !concealed && !readOnly && !state.locked && !writer && tool === 'pen',
+    enabled: pencil.prefs.kit && !readOnly && !state.locked && !writer && tool === 'pen',
     onTouch: route,
     onBegin() {
       window.clearTimeout(hold.current);
@@ -929,7 +947,6 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
     }
     write(null);
   }
-  const previews = Object.entries(state.cursors);
   const selection =
     selected && !readOnly && tool === 'select'
       ? draft?.key === selected
@@ -960,7 +977,7 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
   );
   const grid = 24 * view.scale * Math.max(1, Math.ceil(0.5 / view.scale));
   return (
-    <div className="board-wrap" inert={concealed} {...images.handlers}>
+    <div className="board-wrap" {...images.handlers}>
       <svg
         ref={svg}
         tabIndex={0}
@@ -1074,9 +1091,9 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
             {[...state.pendingInk].map(([key, shape]) => (
               <Drawing key={key} shape={shape} />
             ))}
-            {previews.map(
-              ([source, cursor]) => cursor?.preview && <Drawing key={source} shape={cursor.preview} />,
-            )}
+            {Object.entries(state.previews).map(([source, shape]) => (
+              <Drawing key={source} shape={shape} />
+            ))}
           </g>
         </g>
       </svg>
@@ -1114,28 +1131,7 @@ export function Board({ room, state, lessonId, title, peer, readOnly, setUploadi
           }}
         />
       )}
-      {previews.map(
-        ([source, cursor]) =>
-          source !== 'own' &&
-          cursor && (
-            <div
-              key={source}
-              className="peer-cursor"
-              data-testid="peer-cursor"
-              style={{
-                transform:
-                  'translate(' +
-                  (cursor.x * view.scale + view.x) +
-                  'px,' +
-                  (cursor.y * view.scale + view.y) +
-                  'px)',
-              }}
-            >
-              <MousePointer2 size={22} fill="currentColor" />
-              <span>{peer.split(' ')[0]}</span>
-            </div>
-          ),
-      )}
+      <PeerCursors positions={room.pointers} peer={peer} view={view} />
       {!readOnly && (
         <>
           {insertAt && (

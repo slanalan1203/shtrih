@@ -21,6 +21,14 @@ struct PolicyChecks {
         let board = "https://shtrih.space/room/" + UUID().uuidString + "/board"
         precondition(SchoolSite(board)?.origin == site.origin)
         let lesson = String(board.dropLast("/board".count))
+        let video = lesson + "?mode=call"
+        precondition(SchoolSite(video)?.origin == site.origin)
+        precondition(SchoolSite(video)?.url.absoluteString == video)
+        precondition(site.lessonMode(URL(string: video)) == .call)
+        precondition(SchoolSite(board + "?mode=call") == nil)
+        precondition(SchoolSite(lesson + "?mode=call&next=other") == nil)
+        precondition(SchoolSite(lesson + "?mode=unknown") == nil)
+        precondition(SchoolSite("https://shtrih.space/login?mode=call") == nil)
         precondition(site.lessonMode(URL(string: lesson)) == .call)
         precondition(site.lessonMode(URL(string: board)) == .board)
         precondition(site.lessonMode(URL(string: board + "/other")) == nil)

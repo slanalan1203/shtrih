@@ -11,12 +11,14 @@ import {
   History as HistoryIcon,
   MessageSquareText,
   NotebookPen,
+  PanelsTopLeft,
   Plus,
   Tablet,
   UserRoundPlus,
   Video,
 } from 'lucide-react';
 import type { Lesson, Task } from '@/lib/types';
+import { lessonPath } from '@/lib/lesson-mode';
 import { onAir, phase, upcomingLessons } from '@/lib/lesson-time';
 import { capitalize, clockTime, dayOfLessons, dt, humanDay, nowIn } from '@/lib/time';
 import { go, lessonsCount, useSpace, plural } from './context';
@@ -145,33 +147,28 @@ function NextLesson({ lesson: l, now }: { lesson?: Lesson; now: number }) {
             {start.toFormat('HH:mm')} – {end.toFormat('HH:mm')}
           </span>
         </div>
-        <div className="next-actions">
-          {!l.myCallOpen && (
-            <Button variant="light" onClick={() => go('/room/' + l.id)}>
-              <Video />
-              Войти в урок
-            </Button>
-          )}
+        <div className="next-actions join-modes">
           {l.myCallOpen ? (
-            <Button variant="light" onClick={() => go('/room/' + l.id + '/board')}>
-              <Tablet />
-              Только доска
-            </Button>
+            <>
+              <Button variant="light" onClick={() => go(lessonPath(l.id, 'board'))}>
+                <Tablet /> Только доска
+              </Button>
+              <span className="call-elsewhere">Звонок на другом устройстве</span>
+            </>
           ) : (
-            <button
-              className="open-tablet"
-              onClick={() => go('/room/' + l.id + '/board')}
-              title="Открыть без камеры и микрофона"
-            >
-              <Tablet size={16} />
-              Только доска
-            </button>
-          )}
-          {l.myCallOpen && (
-            <button onClick={() => go('/schedule/' + l.id)}>
-              Подробнее
-              <ChevronRight size={15} />
-            </button>
+            <>
+              <Button variant="light" onClick={() => go(lessonPath(l.id, 'mixed'))}>
+                <PanelsTopLeft /> Звонок и доска
+              </Button>
+              <div className="mode-alternatives">
+                <button onClick={() => go(lessonPath(l.id, 'board'))} title="Без камеры и микрофона">
+                  <Tablet size={16} /> Только доска
+                </button>
+                <button onClick={() => go(lessonPath(l.id, 'call'))} title="Крупное видео и чат">
+                  <Video size={16} /> Только звонок
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -210,7 +207,7 @@ export function Home() {
         {lessons
           .filter((l) => l.myCallOpen && l.id !== next?.id)
           .map((l) => (
-            <button key={l.id} className="join-existing" onClick={() => go('/room/' + l.id + '/board')}>
+            <button key={l.id} className="join-existing" onClick={() => go(lessonPath(l.id, 'board'))}>
               <Tablet size={20} /> <span>Открыть доску · {l.title}</span>
               <ChevronRight size={17} />
             </button>

@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { io } from 'socket.io-client';
 import { initialCall, VideoCall, type CallState } from './call';
 import { BoardJournal, writeBatch } from './outbox';
+import { PeerPositions } from './cursor-motion';
 import { InkTraffic } from './ink-traffic';
 import {
   records,
@@ -23,7 +24,7 @@ export type RoomState = CallState & {
   board: BoardPage;
   device?: DeviceMode;
   paired: boolean;
-  cursors: Partial<Record<CursorSource, Cursor | null>>;
+  previews: Record<string, Shape>;
   pendingInk: ReadonlyMap<string, Shape>;
   messages: ChatMessage[];
   status: LessonStatus;
@@ -40,6 +41,7 @@ function append(messages: ChatMessage[], incoming: ChatMessage[]) {
   );
 }
 export class Classroom {
+  readonly pointers = new PeerPositions();
   private socket!: LinkSocket;
   private doc = new Y.Doc();
   private listeners = new Set<() => void>();
@@ -87,7 +89,7 @@ export class Classroom {
       board: new Map(),
       device: boardOnly ? 'board' : undefined,
       paired: false,
-      cursors: {},
+      previews: {},
       pendingInk: new Map(),
       messages: info.messages,
       status: info.lesson.status,
@@ -253,9 +255,11 @@ export class Classroom {
     this.tabletArea = undefined;
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
-    this.patch({ cursors: {}, pendingInk: new Map() });
+    this.pointers.clear();
+    this.patch({ previews: {}, pendingInk: new Map() });
   }
-  private receiveCursor = (cursor: Cursor | null, source: CursorSource = 'call') => {
+  private receiveCursor = (cursor: Cursor | null, role: CursorSource = 'call', pen?: string) => {
+    const source = pen ? role + ':' + pen : role;
     if (!this.writable()) return;
     if (cursor?.inkId && cursor.preview === null) {
       // A permanent rejection must remove the provisional ink on other screens.
@@ -268,6 +272,7 @@ export class Classroom {
       return;
     }
     this.cancelTimer(source);
+    if (role !== 'own') this.pointers.set(source, cursor?.inkId ? null : cursor);
     // Keep a finished stroke on screen until the ordered board update reaches the peer.
     // These provisional paths have no hit target and never enter undo, export or storage.
     if (cursor?.inkId && cursor.preview?.type === 'pen') {
@@ -291,15 +296,23 @@ export class Classroom {
           }, 18000),
         );
       }
-      this.patch({ cursors: { ...this.state.cursors, [source]: null }, pendingInk });
+      const previews = { ...this.state.previews };
+      delete previews[source];
+      this.patch({ previews, pendingInk });
       return;
     }
-    if (!cursor && !this.state.cursors[source]) return;
-    this.patch({ cursors: { ...this.state.cursors, [source]: cursor } });
+    // A bare pointer only updates its overlay. Render the board for actual
+    // previews, including the transition back to a bare pointer.
+    if (cursor?.preview || this.state.previews[source]) {
+      const previews = { ...this.state.previews };
+      if (cursor?.preview) previews[source] = cursor.preview;
+      else delete previews[source];
+      this.patch({ previews });
+    }
     if (cursor)
       this.timers.set(
         source,
-        setTimeout(() => this.receiveCursor(null, source), 5000),
+        setTimeout(() => this.receiveCursor(null, role, pen), 5000),
       );
   };
   private lock(text: string) {

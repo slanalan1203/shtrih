@@ -117,6 +117,19 @@ export function startRealtime(server: HttpServer) {
     const ctx = socket.data;
     const userId = ctx.me.id;
     socket.join([userRoom(userId), 'sid:' + ctx.hash]);
+    // A user can edit on several screens, with just one camera endpoint.
+    // Count opposite roles, so two silent boards never look like an active call.
+    const otherDevices = (lessonId: string) =>
+      [...io.of('/').sockets.values()].filter(
+        (other) =>
+          other !== socket &&
+          other.connected &&
+          !other.data.closed &&
+          other.data.room === lessonId &&
+          other.data.me.id === userId,
+      );
+    // This short-lived cursor ID is independent of session and socket identifiers.
+    const pen = randomUUID();
     const timer = setTimeout(
       () => {
         socket.emit('revoked');
@@ -130,9 +143,11 @@ export function startRealtime(server: HttpServer) {
       revokeTurnSocket(socket.id);
       if (!ctx.room || ctx.closed || !ctx.device) return;
       if (ctx.device === 'call') socket.to(mediaRoom(ctx.room)).emit('left');
-      socket.to(room(ctx.room)).except(userRoom(userId)).emit('cursor', null, ctx.device);
-      socket.to(personal(ctx.room, userId)).emit('cursor', null, 'own');
-      socket.to(personal(ctx.room, userId)).emit('paired', false);
+      socket.to(room(ctx.room)).except(userRoom(userId)).emit('cursor', null, ctx.device, pen);
+      const others = socket.to(personal(ctx.room, userId));
+      others.emit('cursor', null, 'own', pen);
+      const roles = new Set(otherDevices(ctx.room).map((s) => s.data.device));
+      others.emit('paired', roles.has('call') && roles.has('board'));
     });
     let joining = false;
     socket.on('enter', async (value, ack) => {
@@ -149,17 +164,10 @@ export function startRealtime(server: HttpServer) {
         );
         if (!socket.connected) return;
         ctx.closed = l.status === 'DONE';
-        // Each person has one call endpoint and one silent board. Pick the role before the
-        // client opens devices. A reconnect of the same tab can reclaim its own endpoint.
+        // Assign the role before the browser opens any capture devices.
         const mine = personal(lessonId, userId);
         if (!ctx.closed) {
-          const siblings = [...io.of('/').sockets.values()].filter(
-            (other) =>
-              other !== socket &&
-              !other.data.closed &&
-              other.data.room === lessonId &&
-              other.data.me.id === userId,
-          );
+          const siblings = otherDevices(lessonId);
           const primary = siblings.find((s) => s.data.device === 'call');
           ctx.tab = typeof entry === 'string' ? undefined : entry.tab;
           const occupied = primary && (!ctx.tab || primary.data.tab !== ctx.tab);
@@ -170,7 +178,8 @@ export function startRealtime(server: HttpServer) {
           );
           ctx.device =
             (typeof entry !== 'string' && entry.mode === 'board') || occupied ? 'board' : 'call';
-          const previous = siblings.find((other) => other.data.device === ctx.device);
+          // Only a reconnect of this very tab can replace an endpoint.
+          const previous = ctx.tab && siblings.find((other) => other.data.tab === ctx.tab);
           if (previous) {
             previous.emit('replaced');
             previous.disconnect(true);
@@ -194,7 +203,8 @@ export function startRealtime(server: HttpServer) {
           }),
         );
         ctx.closed = latest.status === 'DONE' || ctx.closed;
-        const paired = !ctx.closed && (io.of('/').adapter.rooms.get(mine)?.size ?? 0) > 1;
+        const paired =
+          !ctx.closed && otherDevices(lessonId).some((other) => other.data.device !== ctx.device);
         const result: Snapshot = {
           ok: true,
           device: ctx.device,
@@ -268,7 +278,10 @@ export function startRealtime(server: HttpServer) {
       if (!lessonId || ctx.device !== 'board') return;
       try {
         throttle('area:' + socket.id, 20, 1000);
-        socket.to(personal(lessonId, userId)).emit('tabletArea', areaSchema.parse(value));
+        const area = areaSchema.parse(value);
+        otherDevices(lessonId)
+          .find((s) => s.data.device === 'call')
+          ?.emit('tabletArea', area);
       } catch {
         return;
       }
@@ -286,11 +299,11 @@ export function startRealtime(server: HttpServer) {
         const peer = socket.to(room(lessonId)).except(userRoom(userId));
         const otherDevice = socket.to(personal(lessonId, userId));
         if (safe === null || safe.inkId) {
-          peer.emit('cursor', safe, ctx.device);
-          otherDevice.emit('cursor', safe, 'own');
+          peer.emit('cursor', safe, ctx.device, pen);
+          otherDevice.emit('cursor', safe, 'own', pen);
         } else {
-          peer.volatile.emit('cursor', safe, ctx.device);
-          otherDevice.volatile.emit('cursor', safe.preview ? safe : null, 'own');
+          peer.volatile.emit('cursor', safe, ctx.device, pen);
+          otherDevice.volatile.emit('cursor', safe.preview ? safe : null, 'own', pen);
         }
       } catch {
         return;

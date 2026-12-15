@@ -255,6 +255,24 @@ test('Две доски, чат, повторный вход, посторонн
     sa.socket.timeout(4000).emitWithAck('board', b),
   ]);
   assert.ok(changes.every((x) => x.ok));
+  // Each ack belongs to its own socket. The other author's last binary update
+  // can still be in transit when both acks have arrived.
+  await Promise.all(
+    [ta, sa].map(async ({ doc, socket }) => {
+      const shapes = doc.getMap<{ v: string }>('shapes');
+      if (shapes.size < 2)
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Не получена вторая правка')), 4000);
+          socket.once('update', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      assert.equal(shapes.size, 2);
+      for (const op of [a, b]) assert.equal(shapes.get(op.key)?.v, op.id);
+    }),
+  );
+  assert.deepEqual(ta.doc.getMap('shapes').toJSON(), sa.doc.getMap('shapes').toJSON());
   // A replay of an already committed operation only repairs the sender.
   const before = ta.doc.getMap('shapes').toJSON();
   const replay = await ta.socket.timeout(4000).emitWithAck('board', a);
@@ -454,7 +472,7 @@ test('Задание, проверка ролей, возврат, повтор�
   assert.equal((await other('workspace')).data.tasks.length, 0);
 });
 
-test('У планшета нет доступа к сигналам звонка, а его выход и замена сохраняют связь', async (tst) => {
+test('У планшета нет доступа к сигналам звонка, две доски одного участника остаются подключены', async (tst) => {
   const { t, s, pairId } = await createPair();
   const id = (
     await t('lessons', {
@@ -542,15 +560,38 @@ test('У планшета нет доступа к сигналам звонка
         .ok,
       true,
     );
-  const replacement = await join(teacher, 'board');
-  assert.equal(replacement.snapshot.device, 'board');
-  assert.equal(replacement.snapshot.paired, true);
+  const pairing: boolean[] = [];
+  a.socket.on('paired', (value) => pairing.push(value));
+  const anotherBoard = await join(teacher, 'board');
+  assert.equal(anotherBoard.snapshot.device, 'board');
+  assert.equal(anotherBoard.snapshot.paired, true);
+  anotherBoard.socket.on('call', () => privateMedia++);
+  anotherBoard.socket.on('signal', () => privateMedia++);
+  anotherBoard.socket.emit('ready');
+  anotherBoard.socket.emit('signal', signal);
+  anotherBoard.socket.emit('tabletArea', { ...area, x: 550 });
+  const previews = new Set<string>();
+  b.socket.on('cursor', (cursor, role, pen) => {
+    if (cursor && role === 'board' && pen) previews.add(pen);
+  });
+  for (const { socket } of [c, anotherBoard]) {
+    socket.emit('cursor', { x: 4, y: 7, preview: null });
+    assert.equal(
+      (await socket.timeout(4000).emitWithAck('chat', { id: randomUUID(), text: 'Открыта доска' })).ok,
+      true,
+    );
+  }
+  assert.equal(c.socket.connected, true);
+  assert.equal(anotherBoard.socket.connected, true);
+  anotherBoard.socket.close();
   d.socket.close();
   await new Promise((resolve) => setTimeout(resolve, 130));
-  assert.equal(c.socket.connected, false);
+  assert.equal(c.socket.connected, true);
+  assert.equal(previews.size, 2);
+  assert.ok(pairing.length && pairing.every(Boolean));
   assert.equal(a.socket.connected, true);
   assert.equal(b.socket.connected, true);
-  assert.deepEqual(ownAreas, [area]);
+  assert.deepEqual(ownAreas, [area, { ...area, x: 550 }]);
   assert.deepEqual(foreignAreas, []);
   assert.equal(privateMedia, 0);
   assert.equal(signalCount, 1);
@@ -561,11 +602,7 @@ test('У планшета нет доступа к сигналам звонка
   const done = await t('lessons/' + id, { action: 'finish' }, 'PATCH');
   assert.equal(done.code, 200);
   assert.equal(
-    (
-      await replacement.socket
-        .timeout(4000)
-        .emitWithAck('chat', { id: randomUUID(), text: 'Уже поздно' })
-    ).ok,
+    (await c.socket.timeout(4000).emitWithAck('chat', { id: randomUUID(), text: 'Уже поздно' })).ok,
     false,
   );
 });

@@ -14,7 +14,7 @@ struct SchoolSite: Equatable {
               var parts = URLComponents(string: raw),
               parts.scheme?.lowercased() == "https",
               let host = parts.host?.lowercased(), !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
+              parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
 
         if ["shtrih.space", "www.shtrih.space"].contains(host), (parts.port ?? 443) == 443 {
             parts.host = "shtrih.space"
@@ -23,6 +23,9 @@ struct SchoolSite: Equatable {
             guard Self.onLAN(host), let port = parts.port, (1024...65535).contains(port) else { return nil }
         }
         let path = parts.path
+        // Only a call-capable lesson URL accepts the optional video-only layout.
+        guard parts.query == nil || (parts.query == "mode=call" && Self.lessonPath(path) == .call)
+        else { return nil }
         guard ["", "/", "/login", "/register"].contains(path)
                 || path.range(of: "^/invite/[a-zA-Z0-9_-]{43}$", options: .regularExpression) != nil
                 || Self.lessonPath(path) != nil
@@ -31,6 +34,7 @@ struct SchoolSite: Equatable {
         guard let address = parts.url, let name = parts.host else { return nil }
         url = address
         parts.path = ""
+        parts.query = nil
         guard let base = parts.url else { return nil }
         origin = base
         label = name + (parts.port.map { ":\($0)" } ?? "")

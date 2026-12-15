@@ -30,11 +30,14 @@ import { api, HttpError, messageOf } from '@/lib/http';
 import { clockTime } from '@/lib/time';
 import { Avatar, Button, cn, Empty, ErrorNote, IconButton, Loading, Modal, useAction } from '../ui';
 import { Classroom, type RoomState } from './session';
-import { Board } from './board';
-import { PairTablet, BoardInfo } from './devices';
+import { Board, type BoardSettings } from './board';
+import { PairTablet } from './devices';
+import { lessonMode, lessonPath, type LessonMode } from '@/lib/lesson-mode';
+import { ModeChoices } from '../entry-modes';
 import { useSpeaking } from './speech';
 
 export function RoomLoader({ id, boardOnly = false }: { id: string; boardOnly?: boolean }) {
+  const [entry] = useState(() => lessonMode(boardOnly, new URLSearchParams(location.search)));
   const [data, setData] = useState<{ me: Me; info: RoomInfo } | null>(null);
   const [error, setError] = useState('');
   const router = useRouter();
@@ -51,13 +54,17 @@ export function RoomLoader({ id, boardOnly = false }: { id: string; boardOnly?: 
     load().catch((e) => {
       if (!current) return;
       if (e instanceof HttpError && e.status === 401)
-        router.replace('/login?room=' + encodeURIComponent(id) + (boardOnly ? '&board=1' : ''));
+        router.replace(
+          '/login?room=' +
+            encodeURIComponent(id) +
+            (entry === 'board' ? '&board=1' : entry === 'call' ? '&mode=call' : ''),
+        );
       else setError(messageOf(e));
     });
     return () => {
       current = false;
     };
-  }, [id, router, boardOnly]);
+  }, [id, router, entry]);
   if (error)
     return (
       <main className="full-loading">
@@ -72,7 +79,7 @@ export function RoomLoader({ id, boardOnly = false }: { id: string; boardOnly?: 
         <Loading>Открываем занятие…</Loading>
       </main>
     );
-  return <Room {...data} boardOnly={boardOnly} />;
+  return <Room {...data} entry={entry} />;
 }
 
 function Tile({
@@ -255,14 +262,17 @@ function Chat({
     </section>
   );
 }
-function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: boolean }) {
-  const [room] = useState(() => new Classroom(info, me, boardOnly));
+function Room({ me, info, entry }: { me: Me; info: RoomInfo; entry: LessonMode }) {
+  const [room] = useState(() => new Classroom(info, me, entry === 'board'));
   const state = useSyncExternalStore(room.subscribe, room.read, room.read);
   const [chat, setChat] = useState(false);
   const [seen, setSeen] = useState(info.messages.length);
   const [mini, setMini] = useState(false);
-  const [devices, setDevices] = useState(false);
-  const [layout, setLayout] = useState<'auto' | 'video' | 'board'>('auto');
+  const [devices, setDevices] = useState<'modes' | 'pair' | null>(null);
+  const [layout, setLayout] = useState<LessonMode>(entry);
+  const [alignRequest, setAlignRequest] = useState(0);
+  const board = useRef<BoardSettings>(null);
+  const [resume, setResume] = useState<BoardSettings | null>(null);
   const [expanded, expand] = useState<'local' | 'remote' | ''>('');
   const [confirm, setConfirm] = useState(false);
   const [uploading, setUploading] = useState(0);
@@ -274,34 +284,41 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
   const { lesson, peer } = info;
   const tablet = !readOnly && state.device === 'board';
   const video = !readOnly && state.device === 'call';
-  const focused = video && (layout === 'video' || (layout === 'auto' && state.paired));
-  const showBoard = () => {
-    setLayout('board');
-    expand('');
-    setMini(false);
-  };
-  const showVideo = () => {
-    setLayout('video');
-    setMini(false);
-    expand('');
-  };
-  useEffect(() => {
-    // A regular second visit also becomes silent. Keep it silent on page reload,
-    // including after the laptop goes offline.
-    if (tablet && !boardOnly && !location.pathname.endsWith('/board'))
-      window.history.replaceState(window.history.state, '', '/room/' + lesson.id + '/board');
-  }, [tablet, boardOnly, lesson.id]);
-  useEffect(() => {
-    if (!video || !state.paired) return;
-    const frame = requestAnimationFrame(() => {
-      if (devices) {
-        setDevices(false);
-        showVideo();
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [video, state.paired, devices]);
+  const focused = !readOnly && !tablet && layout === 'call';
+  const activeMode = tablet ? 'board' : focused ? 'call' : 'mixed';
   const saving = !!state.unsaved || (!readOnly && (uploading > 0 || !!state.nativePending));
+  const callTaken = tablet && state.paired;
+  function chooseMode(next: LessonMode) {
+    if (next === activeMode) return setDevices(null);
+    if (readOnly || saving || !state.online || (callTaken && next !== 'board')) return;
+    const url = lessonPath(lesson.id, next);
+    if (tablet || next === 'board') {
+      // Changing the media role releases the old device and asks the server
+      // for a fresh assignment before any camera or microphone can open.
+      window.location.replace(url);
+      return;
+    }
+    // A view change is purely local: keep the socket, media tracks and undo stack.
+    if (next === 'call') {
+      setResume(board.current);
+      room.cursor(null);
+    }
+    setDevices(null);
+    setLayout(next);
+    expand('');
+    setMini(false);
+    window.history.replaceState(window.history.state, '', url);
+  }
+  useEffect(() => {
+    // When another device already owns the call, a second visit stays silent on reload.
+    if (tablet && !location.pathname.endsWith('/board'))
+      window.history.replaceState(window.history.state, '', lessonPath(lesson.id, 'board'));
+  }, [tablet, lesson.id]);
+  useEffect(() => {
+    if (devices !== 'pair' || !state.paired) return;
+    const frame = requestAnimationFrame(() => setDevices(null));
+    return () => cancelAnimationFrame(frame);
+  }, [state.paired, devices]);
   useEffect(() => room.connect(), [room]);
   useEffect(() => {
     document.addEventListener('selectstart', guardControls);
@@ -375,6 +392,7 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
     <main
       className={cn('classroom', focused && 'video-focus')}
       data-device={readOnly ? 'history' : (state.device ?? 'joining')}
+      data-layout={readOnly ? 'history' : activeMode}
       data-paired={state.paired}
       data-connected={state.connection}
       data-sync={!state.online ? 'offline' : uploading ? 'uploading' : saving ? 'saving' : 'saved'}
@@ -406,23 +424,29 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
             className="tablet-status floating"
             type="button"
             aria-label="Только доска"
-            title={state.paired ? 'Звонок на другом устройстве' : 'Только доска'}
-            onClick={() => setDevices(true)}
+            title="Только доска · сменить режим"
+            aria-haspopup="dialog"
+            onClick={() => setDevices('modes')}
           >
             {state.paired ? <MonitorCheck size={18} /> : <Tablet size={17} />}
             <span>Только доска</span>
+            <ChevronDown size={14} />
           </button>
         )}
-        <Board
-          concealed={focused}
-          room={room}
-          state={state}
-          lessonId={lesson.id}
-          title={lesson.title}
-          peer={peer.name}
-          setUploading={setUploading}
-          readOnly={readOnly}
-        />
+        {!focused && (
+          <Board
+            ref={board}
+            resume={readOnly ? null : resume}
+            alignRequest={alignRequest}
+            room={room}
+            state={state}
+            lessonId={lesson.id}
+            title={lesson.title}
+            peer={peer.name}
+            setUploading={setUploading}
+            readOnly={readOnly}
+          />
+        )}
         {video && (
           <aside
             className={cn(
@@ -433,7 +457,12 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
             )}
           >
             {focused ? (
-              <button className="hide-videos return-board" type="button" onClick={showBoard}>
+              <button
+                className="hide-videos return-board"
+                type="button"
+                disabled={saving || !state.online}
+                onClick={() => chooseMode('mixed')}
+              >
                 <PanelsTopLeft size={17} /> Показать доску
               </button>
             ) : (
@@ -521,18 +550,13 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
                   <MonitorUp />
                 </IconButton>
                 <IconButton
-                  label={
-                    focused
-                      ? 'Вернуться к доске'
-                      : state.paired
-                        ? 'Развернуть звонок'
-                        : 'Подключить планшет'
-                  }
+                  label="Режим занятия"
+                  title={focused ? 'Только звонок · сменить режим' : 'Звонок и доска · сменить режим'}
+                  aria-haspopup="dialog"
                   className={cn('device-button', state.paired && 'is-paired', focused && 'on')}
-                  disabled={!state.online}
-                  onClick={() => (focused ? showBoard() : state.paired ? showVideo() : setDevices(true))}
+                  onClick={() => setDevices('modes')}
                 >
-                  <Tablet />
+                  <PanelsTopLeft />
                 </IconButton>
                 <IconButton label="Переподключиться" onClick={room.reconnect}>
                   <RefreshCw />
@@ -551,16 +575,49 @@ function Room({ me, info, boardOnly }: { me: Me; info: RoomInfo; boardOnly: bool
           </div>
         )}
       </div>
-      {devices && tablet && (
-        <BoardInfo
-          lessonId={lesson.id}
-          paired={state.paired}
-          saving={saving}
-          close={() => setDevices(false)}
-        />
+      {devices === 'modes' && !readOnly && (
+        <Modal
+          title="Режим занятия"
+          description="Выберите режим для этого устройства. Доска общая для всех участников."
+          close={() => setDevices(null)}
+        >
+          <ModeChoices
+            current={activeMode}
+            busy={saving || !state.online}
+            callTaken={callTaken}
+            onChoose={chooseMode}
+          />
+          {(!state.online || saving) && (
+            <p className="mode-note" role="status">
+              {!state.online
+                ? 'Сменить режим можно после восстановления связи.'
+                : 'Сохраняем изменения на доске…'}
+            </p>
+          )}
+          {video && (!state.paired || !focused) && (
+            <div className="device-bottom">
+              {state.paired ? (
+                <Button
+                  variant="secondary"
+                  disabled={!state.online || saving}
+                  onClick={() => {
+                    setAlignRequest((n) => n + 1);
+                    setDevices(null);
+                  }}
+                >
+                  <Tablet /> Показать область планшета
+                </Button>
+              ) : (
+                <Button variant="secondary" disabled={!state.online} onClick={() => setDevices('pair')}>
+                  <Tablet /> Подключить планшет
+                </Button>
+              )}
+            </div>
+          )}
+        </Modal>
       )}
-      {devices && video && !state.paired && (
-        <PairTablet lessonId={lesson.id} close={() => setDevices(false)} saving={saving} />
+      {devices === 'pair' && video && !state.paired && (
+        <PairTablet lessonId={lesson.id} close={() => setDevices(null)} />
       )}
       {confirm && !tablet && (
         <Modal

@@ -36,6 +36,8 @@ export const command = z.object({
   next: shape.nullable(),
 });
 export const cursor = point.extend({
+  // Only for cursor playback. The sender and viewer need no common clock.
+  gapMs: z.number().int().min(0).max(250).optional(),
   preview: shape.nullable().optional(),
   // Keep the last ink frame visible while its persistent update is in flight.
   inkId: z.uuid().optional(),

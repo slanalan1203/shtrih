@@ -14,6 +14,8 @@ export class InkTraffic {
   private cursor?: Cursor | null;
   private finished: Cursor[] = [];
   private live = false;
+  private sentAt = 0;
+  private trailing = 0;
   private frame = 0;
   private fallback = 0;
   private afterPaint = 0;
@@ -70,9 +72,22 @@ export class InkTraffic {
     this.cursor = undefined;
     if (previous.length) this.live = false;
     for (const stroke of previous) this.send(stroke);
+    clearTimeout(this.trailing);
+    this.trailing = 0;
     if (cursor) {
-      this.send(outline(cursor));
-      this.live = true;
+      const now = performance.now();
+      const elapsed = now - this.sentAt;
+      if (this.live && elapsed < 31) {
+        // Keep the newest coordinate even if the pointer stops between sends.
+        // Never delay an ink commit or a pointer leaving the surface.
+        this.cursor = cursor;
+        this.trailing = window.setTimeout(() => this.schedule(), 31 - elapsed);
+      } else {
+        const sample = outline(cursor);
+        this.send(this.live ? { ...sample, gapMs: Math.min(250, Math.round(elapsed)) } : sample);
+        this.sentAt = now;
+        this.live = true;
+      }
     } else if (cursor === null && this.live) {
       this.send(null);
       this.live = false;
@@ -111,6 +126,8 @@ export class InkTraffic {
   reset() {
     this.cancelFrame();
     clearTimeout(this.waiting);
+    clearTimeout(this.trailing);
+    this.trailing = this.sentAt = 0;
     this.waiting = this.quiet = this.deadline = 0;
     this.cursor = undefined;
     this.live = false;

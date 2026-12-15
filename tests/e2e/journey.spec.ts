@@ -108,7 +108,7 @@ test('Полный путь нового преподавателя и учен�
     });
     await test.step('Два входа, звук, видео, доска, перезагрузка, отказ третьему', async () => {
       await Promise.all(
-        [t, s].map((p) => p.getByRole('button', { name: 'Войти в урок', exact: true }).click()),
+        [t, s].map((p) => p.getByRole('button', { name: 'Звонок и доска', exact: true }).click()),
       );
       await Promise.all([checkMedia(t), checkMedia(s)]);
       expect(s.url()).toEqual(t.url());

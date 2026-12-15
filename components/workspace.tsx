@@ -20,6 +20,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
+import { lessonMode, lessonPath } from '@/lib/lesson-mode';
 import { api, HttpError, messageOf } from '@/lib/http';
 import type { Me, Workspace } from '@/lib/types';
 import type { LinkSocket } from '@/lib/wire';
@@ -163,8 +164,8 @@ export function Application() {
   function success() {
     const query = new URLSearchParams(location.search);
     const room = query.get('room');
-    const board = query.get('board') === '1' ? '/board' : '';
-    window.location.replace(room && /^[a-f0-9-]{36}$/.test(room) ? '/room/' + room + board : '/');
+    const mode = lessonMode(query.get('board') === '1', query);
+    window.location.replace(room && /^[a-f0-9-]{36}$/.test(room) ? lessonPath(room, mode) : '/');
   }
   const quick = section === 'homework' && id === 'new';
   if (failure && !data)

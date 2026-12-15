@@ -47,7 +47,9 @@ test('Профиль, пояс, повторение, перенос, уведо
     await s.getByRole('button', { name: /Отменено занятие/ }).click();
     await expect(s).toHaveURL(/\/schedule\/[a-f0-9-]{36}$/);
     await expect(s.getByRole('dialog', { name: 'Занятие', exact: true })).toContainText('Отменено');
-    await expect(s.getByRole('dialog').getByRole('button', { name: 'Войти в урок' })).toHaveCount(0);
+    await expect(
+      s.getByRole('dialog').getByRole('button', { name: /Звонок и доска|Только доска|Только звонок/ }),
+    ).toHaveCount(0);
     await s.reload();
     await expect(s.getByRole('dialog')).toContainText('Asia/Yekaterinburg');
   } finally {

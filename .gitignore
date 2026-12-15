@@ -20,3 +20,23 @@ __pycache__/
 *.key
 *.pem
 *.cer
+
+# Local credentials, signing files and private backups
+Код-преподавателя.txt
+*.env
+*.env.*
+!.env.example
+*.p8
+*.p12
+*.mobileprovision
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.xcarchive/
+*.ipa
+*.dump
+*.sqlite*
+*.backup
+*.tar.gz
+*.zip
+backups/

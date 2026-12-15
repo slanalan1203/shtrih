@@ -1,10 +1,13 @@
+import { useState } from 'react';
+import { lessonPath } from '@/lib/lesson-mode';
+import { ModeChoices } from './entry-modes';
 import { ArrowUpRight, CalendarRange, ChevronRight, Clock3, History, Repeat, Video } from 'lucide-react';
 import { type Lesson, type Task, active, lessonNames, taskNames } from '@/lib/types';
 import { onAir } from '@/lib/lesson-time';
 import { dt, humanDay, clockTime, capitalize, nowIn } from '@/lib/time';
 import { go, useSpace } from './context';
 import { PersonName } from './chalk';
-import { Avatar, Button, cn, IconButton } from './ui';
+import { Avatar, Button, cn, IconButton, Modal } from './ui';
 
 export function LessonRow({
   lesson: l,
@@ -20,6 +23,7 @@ export function LessonRow({
   const { zone, pair, teacher } = useSpace();
   const person = pair(l.pairId).person;
   const start = dt(l.startsAt, zone);
+  const [choosing, setChoosing] = useState(false);
   const completed = l.status === 'DONE';
   return (
     <div
@@ -55,10 +59,15 @@ export function LessonRow({
           <IconButton
             label={'Войти в урок «' + l.title + '»'}
             variant={highlight ? 'soft' : 'secondary'}
-            onClick={() => go('/room/' + l.id)}
+            onClick={() => setChoosing(true)}
           >
             <Video />
           </IconButton>
+          {choosing && (
+            <Modal title="Как войти в урок" description={l.title} close={() => setChoosing(false)}>
+              <ModeChoices callTaken={l.myCallOpen} onChoose={(mode) => go(lessonPath(l.id, mode))} />
+            </Modal>
+          )}
         </>
       ) : completed ? (
         <Button variant="soft" size="sm" onClick={() => go('/room/' + l.id)}>

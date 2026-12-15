@@ -278,6 +278,7 @@
 }
 .peer-cursor {
   pointer-events: none;
+  will-change: transform;
   position: absolute;
   top: 0;
   left: 0;
