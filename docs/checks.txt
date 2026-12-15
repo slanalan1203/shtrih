@@ -35,6 +35,23 @@ OK · Проверка типов общего кода PencilKit и WebKit по
 iOS SDK недоступен. Сборка приложения и проверка на iPad остаются отдельным шагом.
 OK · real demo entry, 23 identical elements from two devices, laptop follows iPad on demand, student sees matching work, call moved from Chromium to WebKit and old board remains
 
+Рабочий сайт. Гостевой доступ без изменений данных.
+OK · shtrih.space health
+OK · demo off, restricted registration
+OK · release10 board HTML
+OK · wide /board вход с возвратом в урок
+OK · wide mixed вход с возвратом в урок
+OK · wide ?mode=call вход с возвратом в урок
+OK · wide для трёх ссылок ожидаемый ответ 401 без входа, ошибок страницы нет
+OK · pad /board вход с возвратом в урок
+OK · pad mixed вход с возвратом в урок
+OK · pad ?mode=call вход с возвратом в урок
+OK · pad для трёх ссылок ожидаемый ответ 401 без входа, ошибок страницы нет
+OK · phone /board вход с возвратом в урок
+OK · phone mixed вход с возвратом в урок
+OK · phone ?mode=call вход с возвратом в урок
+OK · phone для трёх ссылок ожидаемый ответ 401 без входа, ошибок страницы нет
+
 ШТРИХ  /  Выпуск 09 от 15.12.2026
 Сценарии с записями выполнены на изолированных данных. Жесты iPad заданы программно.
 
