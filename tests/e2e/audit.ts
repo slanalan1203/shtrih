@@ -3,7 +3,17 @@ import type { AxeResults } from 'axe-core';
 import { resolve } from 'node:path';
 
 export async function audit(page: Page, name: string) {
-  await page.evaluate(() => document.fonts.ready);
+  // The dialog fades in. axe blends the text with the backdrop if it samples
+  // a partially transparent frame. Finite transitions can finish or be cancelled.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const transitions = document
+      .getAnimations()
+      .filter(
+        (a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime),
+      );
+    await Promise.allSettled(transitions.map((a) => a.finished));
+  });
   await page.addScriptTag({ path: resolve('node_modules/axe-core/axe.min.js') });
   const result = await page.evaluate(async () => {
     const check = window as unknown as { axe: { run: (config: object) => Promise<AxeResults> } };
